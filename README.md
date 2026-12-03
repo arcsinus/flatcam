@@ -18,6 +18,9 @@ CAD program, and create G-Code for Isolation routing.
 - added run_flatcam.sh launcher: sets TCL_LIBRARY/TK_LIBRARY (python-build-standalone interpreters have a baked-in build-time Tcl path) and starts FlatCAM.py from the venv; run the app with: ./run_flatcam.sh
 - added an end-to-end pipeline test: tests/e2e_driver.py starts the full GUI app and drives it through the embedded Tcl shell (open_gerber -> isolate -> cncjob -> write_gcode), verifying the produced G-Code and saving a window screenshot; tests/e2e_test.tcl holds the same scenario for the --shellfile option (note: --shellfile is evaluated before the App constructor finishes, so the driver is the working variant)
 - updated .gitignore to exclude .venv/ and generated test artifacts
+- run_flatcam.sh now falls back to an available UTF-8 locale when the environment has none, so Qt file dialogs decode non-ASCII file/folder names correctly
+- added tests/dialog_driver.py (screenshots the Open Gerber dialog) and tests/open_wemos_driver.py (opens a Gerber in the GUI and screenshots the plot) debugging helpers
+- forward compatibility (ideas from the fabian-martinez/flatcam backup branch): 'from collections.abc import Iterable' in camlib.py (required on Python 3.10+), numpy 'Inf' -> 'inf' in camlib.py / FlatCAMEditor.py / ObjectCollection.py (np.Inf was removed in numpy 2.0), PyQt4 -> PyQt5 imports in tests and sandbox scripts with the QtWidgets split done properly (QApplication/QWidget/QPushButton moved from QtGui to QtWidgets in Qt5)
 
 11.01.2019
 
