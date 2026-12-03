@@ -9,6 +9,16 @@ CAD program, and create G-Code for Isolation routing.
 
 =================================================
 
+3.12.2026
+
+- ported the app to run in a Python 3.8 virtual environment (.venv) with current dependency versions; pinned requirements are in requirements-venv.txt (PyQt5 5.15.9, numpy 1.21.6, shapely 1.7.1, vispy 0.6.6, ortools 9.8.3296, ezdxf 0.13.1, freetype-py 2.3.0, rasterio 1.2.10, rtree 1.0.1, ...)
+- fixed a startup crash in FlatCAM.py: fall back to 'from PyQt5 import sip' because PyQt5-sip 12.x provides no top-level sip module
+- migrated the TSP drill path optimization in camlib.py to the ortools 9.x API (RoutingIndexManager, DefaultRoutingSearchParameters, RegisterTransitCallback, IndexToNode, time_limit.FromMilliseconds) since the old ortools 6.x API was removed in ortools 7; the distance callback now converts routing indices to node indices via the index manager
+- bumped freetype-py to 2.3.0: freetype-py 2.0.0 fails against modern libfreetype (undefined symbol FT_Outline_Done_Internal)
+- added run_flatcam.sh launcher: sets TCL_LIBRARY/TK_LIBRARY (python-build-standalone interpreters have a baked-in build-time Tcl path) and starts FlatCAM.py from the venv; run the app with: ./run_flatcam.sh
+- added an end-to-end pipeline test: tests/e2e_driver.py starts the full GUI app and drives it through the embedded Tcl shell (open_gerber -> isolate -> cncjob -> write_gcode), verifying the produced G-Code and saving a window screenshot; tests/e2e_test.tcl holds the same scenario for the --shellfile option (note: --shellfile is evaluated before the App constructor finishes, so the driver is the working variant)
+- updated .gitignore to exclude .venv/ and generated test artifacts
+
 11.01.2019
 
 - added a status message for font parsing
