@@ -85,7 +85,8 @@ class TclCommandBbox(TclCommand):
                 par = args['rounded']
             rounded = bool(eval(par))
         else:
-            rounded = bool(eval(self.app.defaults["gerber_bboxrounded"]))
+            bboxrounded_def = self.app.defaults["gerber_bboxrounded"]
+            rounded = bool(eval(bboxrounded_def)) if isinstance(bboxrounded_def, str) else bool(bboxrounded_def)
 
         del args['name']
 

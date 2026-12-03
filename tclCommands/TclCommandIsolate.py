@@ -89,7 +89,8 @@ class TclCommandIsolate(TclCommandSignaled):
                 par = args['combine']
             args['combine'] = bool(eval(par))
         else:
-            args['combine'] = bool(eval(self.app.defaults["tools_iso_combine_passes"]))
+            combine_def = self.app.defaults["tools_iso_combine_passes"]
+            args['combine'] = bool(eval(combine_def)) if isinstance(combine_def, str) else bool(combine_def)
 
         obj = self.app.collection.get_by_name(name)
         if obj is None:

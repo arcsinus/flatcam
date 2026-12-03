@@ -11,3 +11,4 @@ tests/dialog_*.png
 tests/wemos_*
 tests/Датчик*
 tests/flatcam_8994.png
+tests/verify_screenshot.png

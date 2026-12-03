@@ -7,8 +7,8 @@ os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PyQt5 import QtWidgets, QtCore
 
-from FlatCAMApp import App
-import VisPyPatches
+from app_Main import App
+from appGUI import VisPyPatches
 
 GERBER = 'tests/Датчик влажности Wemos 12-2-B_Cu.gbr'
 SCREENSHOT_OUT = os.path.join('tests', 'wemos_screenshot.png')
@@ -17,7 +17,7 @@ SCREENSHOT_OUT = os.path.join('tests', 'wemos_screenshot.png')
 def main():
     VisPyPatches.apply_patches()
     app = QtWidgets.QApplication(sys.argv)
-    fc = App()
+    fc = App(qapp=app)
 
     state = {'opened': False, 'ticks': 0}
 
@@ -32,7 +32,7 @@ def main():
             state['opened'] = True
             print('OPEN step: open_gerber', flush=True)
             try:
-                fc.tcl.eval('open_gerber "%s" -outname wemos_cu' % GERBER)
+                fc.shell.tcl.eval('open_gerber "%s" -outname wemos_cu' % GERBER)
             except Exception as e:
                 timer.stop()
                 print('OPEN FAIL: %s' % e, flush=True)
@@ -42,10 +42,14 @@ def main():
             return
 
         timer.stop()
-        fc.on_zoom_fit(None)
-        QtCore.QTimer.singleShot(1500, lambda: (
+        # in 8.994 Tcl open_gerber loads objects with plot=False by design,
+        # so request plotting explicitly before fitting the view
+        fc.shell.tcl.eval('plot_all')
+        QtCore.QTimer.singleShot(2000, fc.on_zoom_fit)
+        QtCore.QTimer.singleShot(3500, lambda: (
             fc.ui.grab().save(SCREENSHOT_OUT),
-            print('OPEN DONE: screenshot=%s' % SCREENSHOT_OUT, flush=True)
+            print('OPEN DONE: screenshot=%s' % SCREENSHOT_OUT, flush=True),
+            os._exit(0)  # skip Qt/worker teardown: it segfaults at interpreter shutdown
         ))
 
     timer = QtCore.QTimer()

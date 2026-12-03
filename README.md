@@ -11,26 +11,51 @@ CAD program, and create G-Code for Isolation routing.
 
 -------------------------- Fork changelog (arcsinus/flatcam) ----------------
 
+3.12.2026 (evening)
+
+- consolidated the repository after the upstream merge: single "Beta" branch,
+  single venv (.venv), single pinned requirements.txt, single launcher
+  run_flatcam.sh; the pre-merge 8.901 port state is tagged "v8.901-port"
+- dependency bump to the maximum safe versions for Python 3.8:
+  PyQt5 5.15.11, numpy 1.24.4, matplotlib 3.7.5, shapely 1.8.5.post1,
+  ezdxf 1.1.4, rasterio 1.3.11, rtree 1.3.0, PyOpenGL 3.1.10,
+  freetype-py 2.5.1, fontTools 4.57.0, simplejson 4.1.2, dill 0.4.0,
+  svg.path 7.1, reportlab 4.4.3, lxml 5+
+  (deliberately NOT bumped: vispy >0.7 - VisPyPatches patches its internals;
+  shapely 2.x - the code iterates multi-part geometries; numpy 2.x -
+  the code uses np.Inf; see the header of requirements.txt)
+- adapted the test drivers (tests/e2e_driver.py, tests/dialog_driver.py,
+  tests/open_wemos_driver.py) to the 8.994 API: app_Main.App, fc.shell.tcl,
+  cncjob '-dia' option (was '-tooldia'); added tests/verify_features_driver.py
+  (SVG/DXF import, project save/load roundtrip)
+- fixed upstream bugs found by the verification drivers:
+  TclCommandIsolate / TclCommandBbox / TclCommandNregions called eval() on
+  already-typed (bool) defaults and crashed; TclCommandSaveProject called the
+  removed App.save_project (the method now lives in MenuFileHandlers)
+- note: in 8.994 the Tcl open_* commands load objects with plot=False by
+  design - call plot_all afterwards (the drivers do)
+- reportlab pinned to 4.0.9: reportlab 4.4+ calls
+  hashlib.md5(usedforsecurity=...) which requires Python 3.9+, while pip
+  still allows installing it on 3.8
+- note: the legacy unit tests in tests/ (test_*_flow.py etc.) reference the
+  pre-2020 FlatCAMApp module and are dead upstream since the app_* restructure
+
 3.12.2026
 
 - merged the upstream Bitbucket Beta (8.994, last upstream commit 02.02.2022,
-  2862 commits, 3 years of development) into this fork; the previous fork state
-  (8.901 ported to a Python 3.8 venv) remains on the "Beta" branch
+  2862 commits, 3 years of development) into this fork
 - merge conflict resolution (13 files): FlatCAMEditor.py, ObjectCollection.py
   and sandbox helpers accepted as deleted (that code moved into the app_*
   packages upstream); FlatCAM.py, camlib.py, README.md and the test files taken
   from upstream (they already carry the same sip/ortools/collections fixes);
   .gitignore is a union of both
-- added requirements-8994.txt: pinned dependencies for 8.994 on Python 3.8
-  (numpy 1.23.5, matplotlib 3.1.3, vispy 0.7.0, shapely 1.7.1,
-  ortools 9.8.3296, ezdxf 1.0.3, rasterio 1.2.10, qrcode, reportlab, svglib,
-  pyserial, ...). No system GDAL required: nothing imports osgeo directly and
-  the pinned rasterio wheel bundles its own GDAL (the flatcam-install.sh gist
-  built GDAL 3.3.3 from source only because it left rasterio unpinned)
-- added run_flatcam_8994.sh launcher (.venv-8994; sets TCL_LIBRARY/TK_LIBRARY
-  required by python-build-standalone interpreters; falls back to an available
-  UTF-8 locale so Qt file dialogs decode Cyrillic names correctly).
-  The old run_flatcam.sh still serves the 8.901 "Beta" branch with .venv
+- pinned dependencies for Python 3.8; no system GDAL required: nothing imports
+  osgeo directly and the pinned rasterio wheel bundles its own GDAL (the
+  flatcam-install.sh gist built GDAL 3.3.3 from source only because it left
+  rasterio unpinned)
+- launcher run_flatcam.sh: sets TCL_LIBRARY/TK_LIBRARY (required by
+  python-build-standalone interpreters) and falls back to an available UTF-8
+  locale so Qt file dialogs decode Cyrillic names correctly
 - added doc/upstream-8.994-digest.md: structured digest (in Russian) of the
   upstream CHANGELOG from 8.901 to 8.994
 - verified: 8.994 starts with all four editors (Geometry, Excellon, Gerber,
@@ -38,8 +63,8 @@ CAD program, and create G-Code for Isolation routing.
 
 Earlier fork history (the 8.901 port: sip import fallback, ortools 9.x TSP
 migration, freetype-py bump, e2e/dialog test drivers, UTF-8 locale guard,
-PyQt4 -> PyQt5 test fixes, numpy Inf -> inf) is on the "Beta" branch,
-see the changelog section in its README.
+PyQt4 -> PyQt5 test fixes, numpy Inf -> inf) is preserved under the
+"v8.901-port" tag, see the changelog section in its README.
 
 =====================================================================
 
