@@ -1,5 +1,5 @@
 #!/bin/bash
-# FlatCAM 8.5 launcher — uses the project venv (Python 3.8).
+# FlatCAM launcher — uses the project venv (Python 3.8, see requirements.txt).
 # TCL_LIBRARY/TK_LIBRARY are required because the uv python-build-standalone
 # interpreter has a baked-in build-time path (/tools/deps) for Tcl scripts.
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -1,31 +1,38 @@
-# This file contains python only requirements to be installed with pip
-# Python packages that cannot be installed with pip (e.g. PyQt5, GDAL) are not included.
-# For Windows GDAL wheel can be found here: https://www.lfd.uci.edu/~gohlke/pythonlibs/#gdal
-# Usage: pip3 install -r requirements.txt
-
-pyqt5>=5.12.1
-numpy>=1.16
-matplotlib>=3.1
-cycler>=0.10
-python-dateutil>=2.1
-kiwisolver>=1.1
-six
-setuptools
-dill
-rtree
-pyopengl
-vispy
-ortools>=7.0
-svg.path>=4.0
-simplejson
-shapely>=1.7.0
-freetype-py
-fontTools
-rasterio
-lxml
-ezdxf
-qrcode>=6.1
-reportlab>=3.5
-svglib
-gdal
-pyserial>=3.4
+# FlatCAM Beta 8.994 — pinned requirements for Python 3.8 (fork arcsinus/flatcam)
+# Usage:
+#   python3.8 -m venv .venv
+#   .venv/bin/pip install -r requirements.txt
+# Optional OpenGL acceleration (builds with numpy headers):
+#   .venv/bin/pip install --no-build-isolation pyopengl-accelerate==3.1.10
+#
+# Do NOT bump (codebase constraints, verified 03.12.2026):
+#   vispy > 0.7.0   - appGUI/VisPyPatches.py patches vispy internals
+#                     (markers._marker_dict, Ticker._get_ticks_talbot, Grid)
+#                     that were removed/changed in newer vispy
+#   shapely 2.x     - code iterates multi-part geometries (shapely 1.x API,
+#                     no .geoms usage)
+#   numpy 2.x       - code uses np.Inf (removed in numpy 2.0)
+# No system GDAL needed: nothing imports osgeo directly and the rasterio
+# wheel bundles its own GDAL.
+PyQt5==5.15.11
+numpy==1.24.4
+matplotlib==3.7.5
+vispy==0.7.0
+shapely==1.8.5.post1
+ortools==9.8.3296
+ezdxf==1.1.4
+rasterio==1.3.11
+freetype-py==2.5.1
+fontTools==4.57.0
+svg.path==7.1
+simplejson==4.1.2
+dill==0.4.0
+rtree==1.3.0
+PyOpenGL==3.1.10
+lxml>=5,<7
+qrcode==7.4.2
+reportlab==4.0.9
+# ^ do not bump to 4.4+: it calls hashlib.md5(usedforsecurity=...) which
+#   requires Python 3.9+, while pip's python_requires still allows 3.8
+svglib==1.5.1
+pyserial==3.5
