@@ -4,3 +4,6 @@ tests/tmp/
 .venv/
 tests/output_test.gcode
 tests/e2e_screenshot.png
+tests/dialog_*.png
+tests/wemos_*
+tests/Датчик*
