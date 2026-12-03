@@ -10,3 +10,5 @@ tests/e2e_screenshot.png
 tests/dialog_*.png
 tests/wemos_*
 tests/Датчик*
+.venv-8994/
+tests/flatcam_8994.png

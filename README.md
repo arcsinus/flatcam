@@ -9,6 +9,40 @@ CAD program, and create G-Code for Isolation routing.
 
 =====================================================================
 
+-------------------------- Fork changelog (arcsinus/flatcam) ----------------
+
+3.12.2026
+
+- merged the upstream Bitbucket Beta (8.994, last upstream commit 02.02.2022,
+  2862 commits, 3 years of development) into this fork; the previous fork state
+  (8.901 ported to a Python 3.8 venv) remains on the "Beta" branch
+- merge conflict resolution (13 files): FlatCAMEditor.py, ObjectCollection.py
+  and sandbox helpers accepted as deleted (that code moved into the app_*
+  packages upstream); FlatCAM.py, camlib.py, README.md and the test files taken
+  from upstream (they already carry the same sip/ortools/collections fixes);
+  .gitignore is a union of both
+- added requirements-8994.txt: pinned dependencies for 8.994 on Python 3.8
+  (numpy 1.23.5, matplotlib 3.1.3, vispy 0.7.0, shapely 1.7.1,
+  ortools 9.8.3296, ezdxf 1.0.3, rasterio 1.2.10, qrcode, reportlab, svglib,
+  pyserial, ...). No system GDAL required: nothing imports osgeo directly and
+  the pinned rasterio wheel bundles its own GDAL (the flatcam-install.sh gist
+  built GDAL 3.3.3 from source only because it left rasterio unpinned)
+- added run_flatcam_8994.sh launcher (.venv-8994; sets TCL_LIBRARY/TK_LIBRARY
+  required by python-build-standalone interpreters; falls back to an available
+  UTF-8 locale so Qt file dialogs decode Cyrillic names correctly).
+  The old run_flatcam.sh still serves the 8.901 "Beta" branch with .venv
+- added doc/upstream-8.994-digest.md: structured digest (in Russian) of the
+  upstream CHANGELOG from 8.901 to 8.994
+- verified: 8.994 starts with all four editors (Geometry, Excellon, Gerber,
+  GCode), 3D canvas, Tools Database and the new toolbar/HUD UI
+
+Earlier fork history (the 8.901 port: sip import fallback, ortools 9.x TSP
+migration, freetype-py bump, e2e/dialog test drivers, UTF-8 locale guard,
+PyQt4 -> PyQt5 test fixes, numpy Inf -> inf) is on the "Beta" branch,
+see the changelog section in its README.
+
+=====================================================================
+
 -------------------------- Installation instructions ----------------
 
 Works with Python version 3.5 or greater and PyQt5.
