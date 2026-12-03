@@ -1,7 +1,10 @@
 *.pyc
 .idea/
 tests/tmp/
+build/
+# local venv and test artifacts
 .venv/
+venv
 tests/output_test.gcode
 tests/e2e_screenshot.png
 tests/dialog_*.png
