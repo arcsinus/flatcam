@@ -1,3 +1,6 @@
 *.pyc
 .idea/
 tests/tmp/
+.venv/
+tests/output_test.gcode
+tests/e2e_screenshot.png

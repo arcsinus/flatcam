@@ -4593,22 +4593,27 @@ class CNCjob(Geometry):
                     depot = 0
                     # Create routing model.
                     if tsp_size > 0:
-                        routing = pywrapcp.RoutingModel(tsp_size, num_routes, depot)
-                        search_parameters = pywrapcp.RoutingModel.DefaultSearchParameters()
+                        manager = pywrapcp.RoutingIndexManager(tsp_size, num_routes, depot)
+                        routing = pywrapcp.RoutingModel(manager)
+                        search_parameters = pywrapcp.DefaultRoutingSearchParameters()
                         search_parameters.local_search_metaheuristic = (
                             routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH)
 
                         # Set search time limit in milliseconds.
                         if float(self.app.defaults["excellon_search_time"]) != 0:
-                            search_parameters.time_limit_ms = int(float(self.app.defaults["excellon_search_time"]) * 1000)
+                            search_parameters.time_limit.FromMilliseconds(int(float(self.app.defaults["excellon_search_time"]) * 1000))
                         else:
-                            search_parameters.time_limit_ms = 3000
+                            search_parameters.time_limit.FromMilliseconds(3000)
 
                         # Callback to the distance function. The callback takes two
                         # arguments (the from and to node indices) and returns the distance between them.
                         dist_between_locations = CreateDistanceCallback()
-                        dist_callback = dist_between_locations.Distance
-                        routing.SetArcCostEvaluatorOfAllVehicles(dist_callback)
+
+                        def dist_callback(from_index, to_index):
+                            return dist_between_locations.Distance(
+                                manager.IndexToNode(from_index), manager.IndexToNode(to_index))
+                        dist_callback_index = routing.RegisterTransitCallback(dist_callback)
+                        routing.SetArcCostEvaluatorOfAllVehicles(dist_callback_index)
 
                         # Solve, returns a solution if any.
                         assignment = routing.SolveWithParameters(search_parameters)
@@ -4624,7 +4629,7 @@ class CNCjob(Geometry):
                             start_node = node
 
                             while not routing.IsEnd(node):
-                                node_list.append(node)
+                                node_list.append(manager.IndexToNode(node))
                                 node = assignment.Value(routing.NextVar(node))
                         else:
                             log.warning('No solution found.')
@@ -4677,14 +4682,19 @@ class CNCjob(Geometry):
 
                     # Create routing model.
                     if tsp_size > 0:
-                        routing = pywrapcp.RoutingModel(tsp_size, num_routes, depot)
-                        search_parameters = pywrapcp.RoutingModel.DefaultSearchParameters()
+                        manager = pywrapcp.RoutingIndexManager(tsp_size, num_routes, depot)
+                        routing = pywrapcp.RoutingModel(manager)
+                        search_parameters = pywrapcp.DefaultRoutingSearchParameters()
 
                         # Callback to the distance function. The callback takes two
                         # arguments (the from and to node indices) and returns the distance between them.
                         dist_between_locations = CreateDistanceCallback()
-                        dist_callback = dist_between_locations.Distance
-                        routing.SetArcCostEvaluatorOfAllVehicles(dist_callback)
+
+                        def dist_callback(from_index, to_index):
+                            return dist_between_locations.Distance(
+                                manager.IndexToNode(from_index), manager.IndexToNode(to_index))
+                        dist_callback_index = routing.RegisterTransitCallback(dist_callback)
+                        routing.SetArcCostEvaluatorOfAllVehicles(dist_callback_index)
 
                         # Solve, returns a solution if any.
                         assignment = routing.SolveWithParameters(search_parameters)
@@ -4700,7 +4710,7 @@ class CNCjob(Geometry):
                             start_node = node
 
                             while not routing.IsEnd(node):
-                                node_list.append(node)
+                                node_list.append(manager.IndexToNode(node))
                                 node = assignment.Value(routing.NextVar(node))
                         else:
                             log.warning('No solution found.')

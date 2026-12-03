@@ -1,6 +1,8 @@
 import sys
-#from PyQt5 import sip
-import sip
+try:
+    import sip
+except ImportError:
+    from PyQt5 import sip
 
 from PyQt5 import QtGui, QtCore, QtWidgets
 from FlatCAMApp import App
