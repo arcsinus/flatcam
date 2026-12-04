@@ -53,6 +53,7 @@ from appDatabase import ToolsDB2
 
 from vispy.gloo.util import _screenshot
 from vispy.io import write_png
+from vispy.visuals.transforms import MatrixTransform
 
 # FlatCAM defaults (preferences)
 from defaults import FlatCAMDefaults
@@ -1140,6 +1141,20 @@ class App(QtCore.QObject):
         # True value = a selection from left to right
         # False value = a selection from right to left
         self.selection_type = None
+
+        # Variables used for moving the selected object(s) by dragging them with the mouse on the Plot Area.
+        # 'pending' is set when the LMB is pressed over an already selected object; 'active' becomes True only
+        # after the mouse traveled more than a small threshold so a simple click still works as a click.
+        self.drag_obj_pending = False
+        self.drag_obj_active = False
+        self.drag_obj_start = None
+        self.drag_obj_press_px = None
+        self.drag_obj_delta = (0, 0)
+
+        # Shape collection used to preview the real geometry of the dragged object(s)
+        # and the flat list of the source (untranslated) shapely geometries
+        self.drag_shapes = None
+        self.drag_geo_list = []
 
         # List to store the objects that are currently loaded in FlatCAM
         # This list is updated on each object creation or object delete
@@ -6444,6 +6459,22 @@ class App(QtCore.QObject):
                     self.rel_point2 = copy(self.rel_point1)
                     self.rel_point1 = self.pos
 
+                # If the LMB was pressed over an already selected object then dragging the mouse may move
+                # the selected object(s). Remember the press position to discriminate against a simple click.
+                self.drag_obj_pending = False
+                self.drag_obj_active = False
+                key_modifier = QtWidgets.QApplication.keyboardModifiers()
+                if self.command_active is None and self.call_source == 'app' and \
+                        key_modifier != QtCore.Qt.ShiftModifier and \
+                        self.is_pos_on_selected_object(self.pos):
+                    self.drag_obj_pending = True
+                    self.drag_obj_start = self.pos
+                    self.drag_obj_delta = (0, 0)
+                    if self.is_legacy is False:
+                        self.drag_obj_press_px = (event.pos[0], event.pos[1])
+                    else:
+                        self.drag_obj_press_px = (event.x, event.y)
+
             self.on_mouse_move_over_plot(event, origin_click=True)
         except Exception as e:
             self.log.debug("App.on_mouse_click_over_plot() --> Outside plot? --> %s" % str(e))
@@ -6530,6 +6561,12 @@ class App(QtCore.QObject):
 
                 self.mouse = [pos[0], pos[1]]
 
+                # If the LMB drag started over a selected object then the mouse moves the selected
+                # object(s) instead of drawing the selection area
+                if self.event_is_dragging == 1 and event.button == 1 and self.drag_obj_pending is True:
+                    self.on_drag_selected_objects(event, pos)
+                    return
+
                 if self.defaults['global_selection_shape'] is False:
                     self.selection_type = None
                     return
@@ -6607,6 +6644,12 @@ class App(QtCore.QObject):
             try:
                 pos = self.geo_editor.snap(pos_canvas[0], pos_canvas[1])
             except TypeError:
+                # a drag-move in progress can't be finalized without a valid position so abort it
+                if self.drag_obj_active is True:
+                    self.drag_preview_clear()
+                    self.drag_geo_list = []
+                self.drag_obj_pending = False
+                self.drag_obj_active = False
                 return
         else:
             pos = (pos_canvas[0], pos_canvas[1])
@@ -6627,6 +6670,9 @@ class App(QtCore.QObject):
             modifiers = QtWidgets.QApplication.keyboardModifiers()
             # If the SHIFT key is pressed when LMB is clicked then the coordinates are copied to clipboard
             if modifiers == QtCore.Qt.ShiftModifier:
+                self.drag_obj_pending = False
+                self.drag_obj_active = False
+
                 # do not auto open the Project Tab
                 self.click_noproject = True
 
@@ -6639,7 +6685,18 @@ class App(QtCore.QObject):
 
             # the object selection on canvas does not work for App Tools or for Editors
             if self.call_source != 'app':
+                self.drag_obj_pending = False
+                self.drag_obj_active = False
                 return
+
+            # If the LMB was dragged over a selected object then the selected object(s) are moved
+            # by the drag vector; this has priority over the click selection
+            if self.drag_obj_active is True:
+                self.finalize_drag_selected_objects(pos)
+                self.drag_obj_pending = False
+                self.drag_obj_active = False
+                return
+            self.drag_obj_pending = False
 
             if self.doubleclick is True:
                 self.doubleclick = False
@@ -6694,6 +6751,251 @@ class App(QtCore.QObject):
                     except Exception as e:
                         log.warning("FlatCAMApp.on_mouse_click_release_over_plot() select click --> Error: %s" % str(e))
                         return
+
+    def is_pos_on_selected_object(self, pos):
+        """
+        Check if the given position is inside the bounding box of any selected (and plotted) object.
+
+        :param pos: (x, y) coordinates in scene units
+        :return: True if the position is over a selected object, False otherwise
+        """
+        try:
+            curr_x, curr_y = pos
+        except (TypeError, ValueError):
+            return False
+
+        if curr_x is None or curr_y is None:
+            return False
+
+        for obj in self.collection.get_selected():
+            try:
+                # select the object(s) only if they are enabled (plotted)
+                if obj.options['plot'] and obj.visible is True:
+                    if (obj.options['xmin'] <= curr_x <= obj.options['xmax']) and \
+                            (obj.options['ymin'] <= curr_y <= obj.options['ymax']):
+                        return True
+            except Exception:
+                # newly (and empty) created Geometry or Excellon objects do not have the
+                # xmin, xmax, ymin, ymax options so the test above may fail for them
+                continue
+        return False
+
+    def on_drag_selected_objects(self, event, pos):
+        """
+        Handle the dragging of the selected object(s) with the mouse over the Plot Area:
+        it draws the real geometry of the dragged object(s) following the mouse to preview the move.
+
+        :param event:   the mouse event that generated the drag
+        :param pos:     current (x, y) mouse position in scene units
+        :return:        None
+        """
+        if self.is_legacy is False:
+            event_px = (event.pos[0], event.pos[1])
+        else:
+            event_px = (event.x, event.y)
+
+        if self.drag_obj_active is False:
+            # ignore small mouse movements so a simple click is not interpreted as a move
+            dx_px = abs(event_px[0] - self.drag_obj_press_px[0])
+            dy_px = abs(event_px[1] - self.drag_obj_press_px[1])
+            if dx_px < 4 and dy_px < 4:
+                return
+
+            # collect the real geometry of all the selected and plotted objects
+            self.drag_geo_list = []
+            for obj in self.collection.get_selected():
+                try:
+                    if obj.options['plot']:
+                        self.drag_geo_list += self.drag_preview_geometry(obj)
+                except Exception:
+                    continue
+
+            if not self.drag_geo_list:
+                self.drag_obj_pending = False
+                return
+
+            # (re)create the shape collection that will preview the dragged object(s)
+            if self.drag_shapes is None:
+                if self.is_legacy is False:
+                    self.drag_shapes = ShapeCollection(parent=self.plotcanvas.view.scene, layers=1)
+                else:
+                    self.drag_shapes = ShapeCollectionLegacy(obj=self, app=self, name="drag_move")
+
+            self.drag_preview_clear()
+
+            face = '#0000FF' + str(hex(int(0.2 * 255)))[2:]
+            outline = '#0000FFAF'
+            for geo in self.drag_geo_list:
+                self.drag_shapes.add(shape=geo, color=outline, face_color=face,
+                                     update=False, layer=0, tolerance=None)
+            self.drag_shapes.redraw()
+
+            self.drag_obj_active = True
+            self.delete_hover_shape()
+            self.inform.emit(_("Moving the selected object(s) ..."))
+
+        dx = pos[0] - self.drag_obj_start[0]
+        dy = pos[1] - self.drag_obj_start[1]
+        self.drag_obj_delta = (dx, dy)
+
+        # draw the real geometry of the object(s) at the new position
+        if self.is_legacy is False:
+            # cheap GPU-side translation of the whole preview collection
+            tr = MatrixTransform()
+            tr.translate((dx, dy, 0))
+            self.drag_shapes.transform = tr
+        else:
+            # the Legacy (Matplotlib) collection can't be translated as a whole so rebuild it
+            from shapely import affinity
+
+            self.drag_shapes.clear()
+            face = '#0000FF' + str(hex(int(0.2 * 255)))[2:]
+            outline = '#0000FFAF'
+            for geo in self.drag_geo_list:
+                try:
+                    moved_geo = affinity.translate(geo, xoff=dx, yoff=dy)
+                    self.drag_shapes.add(shape=moved_geo, color=outline, face_color=face,
+                                         update=False, layer=0, tolerance=None)
+                except Exception:
+                    continue
+            self.drag_shapes.redraw()
+
+    def drag_preview_geometry(self, obj):
+        """
+        Returns a flat list with the shapely geometries of the given object, suitable
+        to be added to a ShapeCollection for the drag-move preview.
+
+        :param obj: the FlatCAM object for which the geometry is extracted
+        :return: list of shapely geometry objects
+        """
+        geo_list = []
+
+        def flatten_rec(geo):
+            if isinstance(geo, list):
+                for g in geo:
+                    flatten_rec(g)
+            elif isinstance(geo, dict):
+                for k in geo:
+                    flatten_rec(geo[k])
+            elif geo is not None:
+                # break Multi* geometries / GeometryCollections into simple shapes
+                # as the ShapeCollection handles only Polygon/LineString/LinearRing
+                if hasattr(geo, 'geoms'):
+                    for g in geo.geoms:
+                        flatten_rec(g)
+                else:
+                    try:
+                        if geo.is_empty:
+                            return
+                    except AttributeError:
+                        return
+                    geo_list.append(geo)
+
+        if getattr(obj, 'multigeo', False) is True:
+            for tool in obj.tools:
+                try:
+                    flatten_rec(obj.tools[tool]['solid_geometry'])
+                except Exception:
+                    pass
+        else:
+            try:
+                flatten_rec(obj.solid_geometry)
+            except Exception:
+                pass
+
+        return geo_list
+
+    def drag_preview_clear(self):
+        """
+        Deletes the drag-move preview shapes and resets the preview translation.
+        """
+        if self.drag_shapes is None:
+            return
+
+        self.drag_shapes.clear()
+        if self.is_legacy is False:
+            self.drag_shapes.transform = MatrixTransform()
+        self.drag_shapes.redraw()
+
+    def finalize_drag_selected_objects(self, end_pos):
+        """
+        Move the selected object(s) by the vector between the position where the LMB drag started
+        and the position where the LMB was released.
+
+        :param end_pos: (x, y) position where the LMB was released, in scene units
+        :return: None
+        """
+        dx = end_pos[0] - self.drag_obj_start[0]
+        dy = end_pos[1] - self.drag_obj_start[1]
+
+        # delete the moving geometry preview
+        self.drag_preview_clear()
+        self.drag_geo_list = []
+
+        if dx == 0 and dy == 0:
+            return
+
+        # move only the objects selected, plotted and visible
+        obj_list = [obj for obj in self.collection.get_selected()
+                    if obj.options['plot'] and obj.visible is True]
+
+        def job_drag_move():
+            with self.proc_container.new(_("Moving ...")):
+                if not obj_list:
+                    self.inform.emit('[ERROR_NOTCL] %s %s' % (_("Failed."), _("No object is selected.")))
+                    return
+
+                try:
+                    # remove any mark aperture shape that may be displayed
+                    for sel_obj in obj_list:
+                        # if the Gerber mark shapes are enabled they need to be disabled before move
+                        if sel_obj.kind == 'gerber':
+                            sel_obj.ui.aperture_table_visibility_cb.setChecked(False)
+
+                        try:
+                            sel_obj.replotApertures.emit()
+                        except Exception:
+                            pass
+
+                        # offset the object geometry
+                        sel_obj.offset((dx, dy))
+
+                        # Update the object bounding box options
+                        a, b, c, d = sel_obj.bounds()
+                        sel_obj.options['xmin'] = a
+                        sel_obj.options['ymin'] = b
+                        sel_obj.options['xmax'] = c
+                        sel_obj.options['ymax'] = d
+
+                    # update the source_file with the new positions
+                    for sel_obj in obj_list:
+                        out_name = sel_obj.options["name"]
+                        if sel_obj.kind == 'gerber':
+                            sel_obj.source_file = self.f_handlers.export_gerber(
+                                obj_name=out_name, filename=None, local_use=sel_obj, use_thread=False)
+                        elif sel_obj.kind == 'excellon':
+                            sel_obj.source_file = self.f_handlers.export_excellon(
+                                obj_name=out_name, filename=None, local_use=sel_obj, use_thread=False)
+
+                    # time to plot the moved objects
+                    for sel_obj in obj_list:
+                        sel_obj.plot()
+                except Exception as err:
+                    log.debug('[ERROR_NOTCL] %s --> %s' %
+                              ('FlatCAMApp.finalize_drag_selected_objects()', str(err)))
+                    return
+
+                # recreate the selection box(es) around the moved object(s)
+                self.delete_selection_shape()
+                for sel_obj in obj_list:
+                    self.draw_selection_shape(sel_obj)
+                    sel_obj.selection_shape_drawn = True
+
+                self.inform.emit('[success] %s %s ...' %
+                                 (str(obj_list[0].kind).capitalize(), _('object(s) were moved')))
+
+        self.worker_task.emit({'fcn': job_drag_move, 'params': []})
+        self.should_we_save = True
 
     def selection_area_handler(self, start_pos, end_pos, sel_type):
         """
