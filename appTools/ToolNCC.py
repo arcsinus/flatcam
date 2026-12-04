@@ -8,6 +8,7 @@
 from PyQt5 import QtWidgets, QtCore, QtGui
 
 from appTool import AppTool
+from defaults import FlatCAMDefaults
 from appGUI.GUIElements import FCCheckBox, FCDoubleSpinner, RadioSet, FCTable, FCButton,\
     FCComboBox, OptionalInputSection, FCLabel, FCInputDialogSpinnerButton, FCComboBox2
 from appParsers.ParseGerber import Gerber
@@ -597,8 +598,21 @@ class NonCopperClear(AppTool, Gerber):
                 dias = [float(eval(dia)) for dia in self.app.defaults["tools_ncc_tools"].split(",") if dia != '']
             except AttributeError:
                 dias = self.app.defaults["tools_ncc_tools"]
+            except Exception:
+                dias = []
         except Exception:
             dias = []
+
+        if not isinstance(dias, (list, tuple)):
+            dias = []
+
+        if len(dias) == 0:
+            # the value in the preferences file is corrupted (f.e. a null was persisted for
+            # 'tools_ncc_tools'); reset it to the factory default so the tool remains usable
+            log.error("ToolNCC.set_tool_ui() --> corrupted 'tools_ncc_tools' preference value. "
+                      "Reset to the factory default.")
+            self.app.defaults["tools_ncc_tools"] = FlatCAMDefaults.factory_defaults["tools_ncc_tools"]
+            dias = [float(dia) for dia in self.app.defaults["tools_ncc_tools"].split(",") if dia != '']
 
         self.tooluid = 0
 

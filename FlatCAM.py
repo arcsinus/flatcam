@@ -57,6 +57,25 @@ if __name__ == '__main__':
     debug_trace()
     VisPyPatches.apply_patches()
 
+    # PyQt5 >= 5.15 aborts the whole application (qFatal) on any unhandled exception
+    # in a Qt slot. FlatCAM's codebase predates that behaviour: a single buggy slot
+    # (f.e. a context-menu callback) must not kill the app. Install a hook that only
+    # logs the traceback, restoring the pre-5.15 semantics.
+    def fc_excepthook(exc_type, exc_value, exc_tb):
+        if issubclass(exc_type, (SystemExit, KeyboardInterrupt)):
+            sys.__excepthook__(exc_type, exc_value, exc_tb)
+            return
+        import traceback
+        msg = ''.join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        sys.stderr.write("Unhandled exception in a Qt slot (ignored, the app stays alive):\n%s" % msg)
+        try:
+            import logging
+            logging.getLogger('base').error("Unhandled exception in a Qt slot:\n%s" % msg)
+        except Exception:
+            pass
+
+    sys.excepthook = fc_excepthook
+
     # apply High DPI support
     settings = QSettings("Open Source", "FlatCAM")
     if settings.contains("hdpi"):

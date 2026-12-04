@@ -683,7 +683,14 @@ class PreferencesUIManager:
         """
         for option in self.defaults_form_fields:
             try:
-                self.defaults[option] = self.defaults_form_fields[option].get_value()
+                value = self.defaults_form_fields[option].get_value()
+                # An empty or non-evaluable Preferences field returns None. Never let it
+                # replace a default that is not None by design: a persisted 'null' crashes
+                # the tools expecting a real value (f.e. 'tools_ncc_tools' in the NCC tool).
+                if value is None and FlatCAMDefaults.factory_defaults.get(option) is not None:
+                    log.debug("App.defaults_read_form() --> skipped None value for '%s'" % str(option))
+                    continue
+                self.defaults[option] = value
             except Exception as e:
                 log.debug("App.defaults_read_form() --> %s" % str(e))
 
