@@ -40,7 +40,7 @@ class ToolsDB2UI:
         tree_layout = QtWidgets.QVBoxLayout()
         self.g_lay.addLayout(tree_layout, 0, 0)
 
-        self.tree_widget = FCTree(columns=2, header_hidden=False, protected_column=[0])
+        self.tree_widget = FCTree(columns=2, header_hidden=False, protected_column=[0, 1])
         self.tree_widget.setHeaderLabels([_("ID"), _("Tool Name")])
         self.tree_widget.setIndentation(0)
         self.tree_widget.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
@@ -1668,7 +1668,7 @@ class ToolsDB2(QtWidgets.QWidget):
             self.app.tools_db_tab.on_save_tools_db()
 
     def on_item_double_clicked(self, item, column):
-        if column == 0 and self.ok_to_add is True:
+        if self.ok_to_add is True:
             self.ok_to_add = False
             self.on_tool_requested_from_app()
 

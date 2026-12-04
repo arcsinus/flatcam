@@ -11,6 +11,7 @@ CHANGELOG for FlatCAM beta
 
 - added a visibility (eye) icon at the right edge of the Project Tab tree rows for the plotable objects (Gerber, Excellon, Geometry, CNC Job); clicking the icon toggles the object visibility without changing the current selection
 - added a hint about the visibility icon to the object tooltip in the Project Tab tree
+- Tools Database: double-clicking a tool row (on any column, the tool name included) now transfers the tool to the requesting tool table instead of starting the in-tree rename; the tool rename is still available through the Name field in the Tool Description panel
 
 7.11.2020
 
