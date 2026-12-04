@@ -3589,6 +3589,7 @@ class AppGerberEditor(QtCore.QObject):
         self.app.ui.popmenu_disable.setVisible(False)
         self.app.ui.cmenu_newmenu.menuAction().setVisible(False)
         self.app.ui.popmenu_properties.setVisible(False)
+        self.app.ui.popmenu_mirror.menuAction().setVisible(False)
         self.app.ui.grb_editor_cmenu.menuAction().setVisible(True)
 
     def deactivate_grb_editor(self):
@@ -3633,6 +3634,7 @@ class AppGerberEditor(QtCore.QObject):
         self.app.ui.popmenu_disable.setVisible(True)
         self.app.ui.cmenu_newmenu.menuAction().setVisible(True)
         self.app.ui.popmenu_properties.setVisible(True)
+        self.app.ui.popmenu_mirror.menuAction().setVisible(True)
         self.app.ui.g_editor_cmenu.menuAction().setVisible(False)
         self.app.ui.e_editor_cmenu.menuAction().setVisible(False)
         self.app.ui.grb_editor_cmenu.menuAction().setVisible(False)

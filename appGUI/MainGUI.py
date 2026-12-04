@@ -1699,6 +1699,12 @@ class MainGUI(QtWidgets.QMainWindow):
 
         self.popmenu_move = self.popMenu.addAction(
             QtGui.QIcon(self.app.resource_location + '/move32.png'), _("Move"))
+        self.popmenu_mirror = self.popMenu.addMenu(
+            QtGui.QIcon(self.app.resource_location + '/transform.png'), _("Mirror"))
+        self.popmenu_mirror_x = self.popmenu_mirror.addAction(
+            QtGui.QIcon(self.app.resource_location + '/flipx.png'), _("Flip on X axis"))
+        self.popmenu_mirror_y = self.popmenu_mirror.addAction(
+            QtGui.QIcon(self.app.resource_location + '/flipy.png'), _("Flip on Y axis"))
         self.popmenu_properties = self.popMenu.addAction(
             QtGui.QIcon(self.app.resource_location + '/properties32.png'), _("Properties"))
 
