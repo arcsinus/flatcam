@@ -7,6 +7,11 @@ CHANGELOG for FlatCAM beta
 
 =================================================
 
+5.12.2026
+
+- added a visibility (eye) icon at the right edge of the Project Tab tree rows for the plotable objects (Gerber, Excellon, Geometry, CNC Job); clicking the icon toggles the object visibility without changing the current selection
+- added a hint about the visibility icon to the object tooltip in the Project Tab tree
+
 7.11.2020
 
 - fixed a small issue in Excellon Editor that reset the delta coordinates on right mouse button click too, which was incorrect. Only left mouse button click should reset the delta coordinates.

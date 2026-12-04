@@ -42,6 +42,120 @@ if '_' not in builtins.__dict__:
 log = logging.getLogger('base')
 
 
+class VisibilityIconDelegate(QtWidgets.QStyledItemDelegate):
+    """
+    Delegate that draws a visibility (eye) icon at the right edge of the
+    Project Tab tree rows for objects that can be plotted. Clicking the
+    icon toggles the object's visibility (the 'plot' option).
+    """
+
+    # object kinds that can be plotted and therefore have a visibility toggle
+    plotable_kinds = ("gerber", "excellon", "geometry", "cncjob")
+
+    icon_size = 14
+    icon_margin = 4
+
+    def __init__(self, view):
+        super(VisibilityIconDelegate, self).__init__(view)
+        self.view = view
+
+    def target_obj(self, index):
+        """
+        Returns the FlatCAMObj behind the index if its visibility can be
+        toggled, otherwise None.
+
+        :param index:   model index of the item
+        :type index:    QModelIndex
+        :return:        FlatCAMObj or None
+        """
+        if not index.isValid():
+            return None
+        try:
+            obj = index.internalPointer().obj
+        except AttributeError:
+            return None
+        if obj is not None and obj.kind in self.plotable_kinds:
+            return obj
+        return None
+
+    def icon_rect(self, index):
+        """
+        Returns the rect (in viewport coordinates) of the visibility icon
+        for the item at the given index.
+
+        :param index:   model index of the item
+        :type index:    QModelIndex
+        :return:        QRect
+        """
+        item_rect = self.view.visualRect(index)
+        if not item_rect.isValid():
+            return QtCore.QRect()
+
+        size = min(self.icon_size, item_rect.height() - 2 * self.icon_margin)
+        x = self.view.viewport().width() - size - self.icon_margin
+        y = item_rect.top() + (item_rect.height() - size) // 2
+        return QtCore.QRect(x, y, size, size)
+
+    def paint(self, painter, option, index):
+        obj = self.target_obj(index)
+        if obj is None:
+            super(VisibilityIconDelegate, self).paint(painter, option, index)
+            return
+
+        opt = QtWidgets.QStyleOptionViewItem(option)
+        # reserve space on the right so the text is not drawn under the icon
+        opt.rect = opt.rect.adjusted(0, 0, -(self.icon_size + 2 * self.icon_margin), 0)
+        super(VisibilityIconDelegate, self).paint(painter, opt, index)
+
+        painter.save()
+        self.draw_eye(painter, self.icon_rect(index),
+                      visible=bool(obj.options['plot']), palette=opt.palette)
+        painter.restore()
+
+    def draw_eye(self, painter, rect, visible, palette):
+        """
+        Draws an eye pictogram: an open eye when the object is visible,
+        a stroked eye when it is hidden.
+
+        :param painter: QPainter already active on the viewport
+        :param rect:    QRect to draw in (viewport coordinates)
+        :param visible: True for visible state, False for hidden state
+        :param palette: QPalette used to pick theme-aware colors
+        :return:        None
+        """
+        if not rect.isValid():
+            return
+
+        if visible:
+            color = palette.color(QtGui.QPalette.Active, QtGui.QPalette.Text)
+        else:
+            color = palette.color(QtGui.QPalette.Disabled, QtGui.QPalette.Text)
+
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        pen = QtGui.QPen(color)
+        pen.setWidthF(max(1.2, rect.width() / 12.0))
+        pen.setCapStyle(Qt.RoundCap)
+        painter.setPen(pen)
+        painter.setBrush(Qt.NoBrush)
+
+        area = QtCore.QRectF(rect).adjusted(1.0, 1.0, -1.0, -1.0)
+        # eye outline
+        eye = QtCore.QRectF(area.left(), area.top() + area.height() * 0.22,
+                            area.width(), area.height() * 0.56)
+        painter.drawEllipse(eye)
+
+        if visible:
+            # pupil
+            pupil_d = area.height() * 0.24
+            painter.setBrush(color)
+            painter.drawEllipse(QtCore.QPointF(area.center().x(), area.center().y()),
+                                pupil_d / 2.0, pupil_d / 2.0)
+        else:
+            # strike-through line for the hidden state
+            painter.drawLine(QtCore.QPointF(area.left(), area.bottom()),
+                             QtCore.QPointF(area.right(), area.top()))
+
+
 class KeySensitiveListView(QtWidgets.QTreeView):
     """
     QtGui.QListView extended to emit a signal on key press.
@@ -76,6 +190,60 @@ class KeySensitiveListView(QtWidgets.QTreeView):
     def keyPressEvent(self, event):
         # super(KeySensitiveListView, self).keyPressEvent(event)
         self.keyPressed.emit(event.key())
+
+    def visibility_icon_index(self, pos):
+        """
+        Returns the model index of the item whose visibility (eye) icon is at
+        the given position, or an invalid QModelIndex if the position is not
+        over a visibility icon.
+
+        :param pos:     position in viewport coordinates
+        :type pos:      QPoint
+        :return:        QModelIndex
+        """
+        invalid = QtCore.QModelIndex()
+        delegate = self.itemDelegate()
+        if not isinstance(delegate, VisibilityIconDelegate):
+            return invalid
+
+        index = self.indexAt(pos)
+        if not index.isValid():
+            # the icon may sit in the empty area at the right of the row,
+            # outside of the column rect, so probe at the end of the column
+            index = self.indexAt(QtCore.QPoint(self.columnWidth(0) - 1, pos.y()))
+        if not index.isValid() or delegate.target_obj(index) is None:
+            return invalid
+
+        if delegate.icon_rect(index).contains(pos):
+            return index
+        return invalid
+
+    def mousePressEvent(self, event):
+        # a click on the visibility (eye) icon toggles the object visibility
+        # instead of changing the selection
+        if event.button() == Qt.LeftButton:
+            index = self.visibility_icon_index(event.pos())
+            if index.isValid():
+                self.model().on_toggle_obj_visibility(index.internalPointer().obj)
+                event.accept()
+                return
+        super(KeySensitiveListView, self).mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        # the visibility toggle is done on mouse press;
+        # don't let the release change the selection either
+        if event.button() == Qt.LeftButton and self.visibility_icon_index(event.pos()).isValid():
+            event.accept()
+            return
+        super(KeySensitiveListView, self).mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        # prevent a double-click on the visibility icon from activating
+        # the item (which would open the Properties Tab)
+        if event.button() == Qt.LeftButton and self.visibility_icon_index(event.pos()).isValid():
+            event.accept()
+            return
+        super(KeySensitiveListView, self).mouseDoubleClickEvent(event)
 
     def dragEnterEvent(self, event):
         # if event.source():
@@ -306,6 +474,15 @@ class ObjectCollection(QtCore.QAbstractItemModel):
         self.view = KeySensitiveListView(self.app)
         self.view.setModel(self)
 
+        # Delegate that draws the visibility (eye) icon at the right edge of
+        # the rows of plotable objects
+        self.visibility_delegate = VisibilityIconDelegate(self.view)
+        self.view.setItemDelegate(self.visibility_delegate)
+
+        # Make the single column span the whole view width so the visibility
+        # icon sits at the right edge of the row
+        self.view.header().setStretchLastSection(True)
+
         self.view.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.view.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
 
@@ -486,6 +663,8 @@ class ObjectCollection(QtCore.QAbstractItemModel):
 
             if obj:
                 text = obj.options['name']
+                if obj.kind in VisibilityIconDelegate.plotable_kinds:
+                    text += '\n%s' % _("Click the eye icon to toggle the visibility")
                 return text
             else:
                 QtWidgets.QToolTip.hideText()
@@ -1009,6 +1188,23 @@ class ObjectCollection(QtCore.QAbstractItemModel):
 
     def update_view(self):
         self.dataChanged.emit(QtCore.QModelIndex(), QtCore.QModelIndex())
+
+    def on_toggle_obj_visibility(self, obj):
+        """
+        Toggles the plot visibility of a single object. Called when the
+        visibility (eye) icon of a Project Tab tree row is clicked.
+
+        :param obj: object for which to toggle the visibility
+        :type obj:  FlatCAMObj
+        :return:    None
+        """
+        if obj is None:
+            return
+
+        if obj.options['plot']:
+            self.app.disable_plots([obj])
+        else:
+            self.app.enable_plots([obj])
 
     def on_row_activated(self, index):
         if index.isValid():
