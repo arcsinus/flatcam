@@ -2264,10 +2264,11 @@ class CNCObjectUI(ObjectUI):
 
         # #############################################################################################################
         # ########################## GRBL frame #######################################################################
+        # it is not part of the Autolevelling grid: it gets its own top-level section
+        # in custom_box (see below, after the Autolevelling frame)
         # #############################################################################################################
         self.grbl_frame = QtWidgets.QFrame()
         self.grbl_frame.setContentsMargins(0, 0, 0, 0)
-        grid0.addWidget(self.grbl_frame, 29, 0, 1, 2)
 
         self.grbl_box = QtWidgets.QVBoxLayout()
         self.grbl_box.setContentsMargins(0, 0, 0, 0)
@@ -2390,7 +2391,7 @@ class CNCObjectUI(ObjectUI):
         ctrl_hlay.addWidget(self.controller_reset_button)
 
         self.com_connect_button = FCButton()
-        self.com_connect_button.setText(_("Disconnected"))
+        self.com_connect_button.setText(_("Connect to machine"))
         self.com_connect_button.setToolTip(
             _("Connect to the selected port with the selected baud rate.")
         )
@@ -2510,6 +2511,63 @@ class CNCObjectUI(ObjectUI):
         # #############################################################################################################
         # GRBL SENDER
         # #############################################################################################################
+
+        # GCode JOB: stream the GCode of this CNC Job to the GRBL controller
+        grbl_job_grid = QtWidgets.QGridLayout()
+        grbl_job_grid.setColumnStretch(0, 1)
+        grbl_job_grid.setColumnStretch(1, 0)
+        grbl_job_grid.setColumnStretch(2, 0)
+        self.gr_send_tab_layout.addLayout(grbl_job_grid)
+
+        self.grbl_job_label = FCLabel('<b>%s</b>:' % _("GCode Job"))
+        self.grbl_job_label.setToolTip(
+            _("Stream the GCode of this CNC Job to the connected\n"
+              "GRBL controller. Uses the character-counting streaming\n"
+              "protocol therefore it works with any GRBL based machine:\n"
+              "laser engraver, CNC router, plotter ...")
+        )
+        grbl_job_grid.addWidget(self.grbl_job_label, 0, 0, 1, 3)
+
+        self.grbl_send_gcode_button = FCButton(_("Send GCode"))
+        self.grbl_send_gcode_button.setToolTip(
+            _("Start streaming the GCode to the GRBL controller.")
+        )
+        self.grbl_pause_job_button = FCButton(_("Pause"))
+        self.grbl_pause_job_button.setCheckable(True)
+        self.grbl_pause_job_button.setDisabled(True)
+        self.grbl_pause_job_button.setToolTip(
+            _("Pause/Resume the GCode streaming (GRBL feed hold).")
+        )
+        self.grbl_stop_job_button = FCButton(_("Stop"))
+        self.grbl_stop_job_button.setDisabled(True)
+        self.grbl_stop_job_button.setToolTip(
+            _("Abort the GCode streaming, stop the machine\n"
+              "and turn the spindle/laser off.")
+        )
+        grbl_job_grid.addWidget(self.grbl_send_gcode_button, 2, 0)
+        grbl_job_grid.addWidget(self.grbl_pause_job_button, 2, 1)
+        grbl_job_grid.addWidget(self.grbl_stop_job_button, 2, 2)
+
+        self.grbl_progress_bar = QtWidgets.QProgressBar()
+        self.grbl_progress_bar.setRange(0, 100)
+        self.grbl_progress_bar.setValue(0)
+        self.grbl_progress_bar.setTextVisible(True)
+        self.grbl_progress_bar.setToolTip(
+            _("GCode streaming progress.")
+        )
+        grbl_job_grid.addWidget(self.grbl_progress_bar, 4, 0, 1, 3)
+
+        self.grbl_job_status_label = FCLabel(_("Ready."))
+        self.grbl_job_status_label.setToolTip(
+            _("GCode streaming status.")
+        )
+        grbl_job_grid.addWidget(self.grbl_job_status_label, 6, 0, 1, 3)
+
+        job_separator_line = QtWidgets.QFrame()
+        job_separator_line.setFrameShape(QtWidgets.QFrame.HLine)
+        job_separator_line.setFrameShadow(QtWidgets.QFrame.Sunken)
+        grbl_job_grid.addWidget(job_separator_line, 8, 0, 1, 3)
+
         grbl_send_grid = QtWidgets.QGridLayout()
         grbl_send_grid.setColumnStretch(0, 1)
         grbl_send_grid.setColumnStretch(1, 0)
@@ -2617,6 +2675,30 @@ class CNCObjectUI(ObjectUI):
         separator_line.setFrameShape(QtWidgets.QFrame.HLine)
         separator_line.setFrameShadow(QtWidgets.QFrame.Sunken)
         grid0.addWidget(separator_line, 35, 0, 1, 2)
+
+        # #############################################################################################################
+        # ## GRBL Machine: Connect / Control / Sender (own top-level section,
+        # ## independent of the Autolevelling feature) ##
+        # #############################################################################################################
+        self.grbl_btn = FCButton('%s' % _("GRBL Machine"), checkable=True)
+        self.grbl_btn.setToolTip(
+            _("Connect to a GRBL based machine (laser engraver, CNC router,\n"
+              "plotter ...), jog it and stream the GCode to it.")
+        )
+        self.grbl_btn.setStyleSheet("""
+                                  QPushButton
+                                  {
+                                      font-weight: bold;
+                                  }
+                                  """)
+        self.custom_box.addWidget(self.grbl_btn)
+
+        separator_line = QtWidgets.QFrame()
+        separator_line.setFrameShape(QtWidgets.QFrame.HLine)
+        separator_line.setFrameShadow(QtWidgets.QFrame.Sunken)
+        self.custom_box.addWidget(separator_line)
+
+        self.custom_box.addWidget(self.grbl_frame)
 
         # #############################################################################################################
         # ## Export G-Code ##

@@ -4268,11 +4268,11 @@ class FCJog(QtWidgets.QFrame):
         )
         grbl_jog_grid.addWidget(self.jog_up_button, 2, 1)
 
-        # Origin
+        # Zero (the origin of the active work coordinate system)
         self.jog_origin_button = QtWidgets.QToolButton()
         self.jog_origin_button.setIcon(QtGui.QIcon(self.app.resource_location + '/origin2_32.png'))
         self.jog_origin_button.setToolTip(
-            '%s' % _("Move to Origin")
+            '%s' % _("Move to Zero")
         )
 
         grbl_jog_grid.addWidget(self.jog_origin_button, 3, 1)

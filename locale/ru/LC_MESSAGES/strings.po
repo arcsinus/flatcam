@@ -24635,3 +24635,205 @@ msgstr "Нет имени геометрии в аргументах. Укажи
 #~ msgstr ""
 #~ "Диаметр режущего\n"
 #~ "инструмента.."
+
+# GRBL GCode sender (Sender tab)
+msgid "GCode Job"
+msgstr "GCode задание"
+
+msgid "Stream the GCode of this CNC Job to the connected\nGRBL controller. Uses the character-counting streaming\nprotocol therefore it works with any GRBL based machine:\nlaser engraver, CNC router, plotter ..."
+msgstr "Отправляет GCode этого CNC Job на подключённый\nGRBL контроллер. Используется посимвольный протокол\n(character-counting), поэтому работает с любым GRBL станком:\nлазерный гравер, фрезерный станок, плоттер ..."
+
+msgid "Send GCode"
+msgstr "Отправить GCode"
+
+msgid "Start streaming the GCode to the GRBL controller."
+msgstr "Начать отправку GCode на GRBL контроллер."
+
+msgid "Pause"
+msgstr "Пауза"
+
+msgid "Pause/Resume the GCode streaming (GRBL feed hold)."
+msgstr "Пауза/продолжение отправки GCode (GRBL feed hold)."
+
+msgid "Abort the GCode streaming, stop the machine\nand turn the spindle/laser off."
+msgstr "Прервать отправку GCode, остановить станок\nи выключить шпиндель/лазер."
+
+msgid "GCode streaming progress."
+msgstr "Прогресс отправки GCode."
+
+msgid "GCode streaming status."
+msgstr "Статус отправки GCode."
+
+msgid "Busy streaming GCode to the controller.\nUse Pause or Stop in the Sender tab first."
+msgstr "Идёт отправка GCode на контроллер.\nСначала используйте Паузу или Стоп на вкладке Sender."
+
+msgid "Not connected to a GRBL controller."
+msgstr "Нет подключения к GRBL контроллеру."
+
+msgid "Already streaming GCode to the controller."
+msgstr "Отправка GCode на контроллер уже идёт."
+
+msgid "There is no GCode to send."
+msgstr "Нет GCode для отправки."
+
+msgid "Send the GCode to the GRBL controller?\nThe machine will start working."
+msgstr "Отправить GCode на GRBL контроллер?\nСтанок начнёт работать."
+
+msgid "Starting ..."
+msgstr "Запуск ..."
+
+msgid "Streaming GCode..."
+msgstr "Отправка GCode..."
+
+msgid "GCode lines to send."
+msgstr "строк GCode для отправки."
+
+msgid "Sent line"
+msgstr "Отправлена строка"
+
+msgid "Finished."
+msgstr "Завершено."
+
+msgid "Aborted."
+msgstr "Прервано."
+
+msgid "Error."
+msgstr "Ошибка."
+
+msgid "GCode streaming finished."
+msgstr "Отправка GCode завершена."
+
+msgid "GCode streaming aborted by user."
+msgstr "Отправка GCode прервана пользователем."
+
+msgid "GCode streaming failed."
+msgstr "Ошибка отправки GCode."
+
+msgid "GCode streaming failed. GRBL rejects lines longer than 80 characters.\nThe following lines are too long:"
+msgstr "Ошибка отправки GCode. GRBL отклоняет строки длиннее 80 символов.\nСлишком длинные строки:"
+
+msgid "Aborting the GCode stream ..."
+msgstr "Прерывание отправки GCode ..."
+
+msgid "Serial port error"
+msgstr "Ошибка последовательного порта"
+
+msgid "Unknown alarm."
+msgstr "Неизвестная тревога (alarm)."
+
+msgid "The machine was stopped"
+msgstr "Станок остановлен"
+
+msgid "Unknown error."
+msgstr "Неизвестная ошибка."
+
+msgid "The controller rejected the line"
+msgstr "Контроллер отклонил строку"
+
+msgid "Expected command letter."
+msgstr "Ожидалась команда (буква)."
+
+msgid "Bad number format."
+msgstr "Неверный формат числа."
+
+msgid "Invalid statement."
+msgstr "Недопустимая команда."
+
+msgid "Invalid value."
+msgstr "Недопустимое значение."
+
+msgid "Homing cycle failure."
+msgstr "Ошибка цикла homing (поиска нуля)."
+
+msgid "No feedrate specified (missing F word)."
+msgstr "Не задана подача (отсутствует F)."
+
+msgid "Invalid arc radius."
+msgstr "Недопустимый радиус дуги."
+
+msgid "No axis words found."
+msgstr "Нет слов осей (X/Y/Z)."
+
+msgid "Maximum step rate exceeded."
+msgstr "Превышена максимальная частота шагов."
+
+msgid "Line length exceeded (GRBL accepts max 80 characters per line)."
+msgstr "Строка слишком длинная (GRBL принимает максимум 80 символов)."
+
+msgid "Unsupported command."
+msgstr "Неподдерживаемая команда."
+
+msgid "Modal group violation (more than one command from the same modal group)."
+msgstr "Нарушение модальной группы (больше одной команды из одной группы)."
+
+msgid "Axis command conflict."
+msgstr "Конфликт команд осей."
+
+msgid "Word repeated in the same line."
+msgstr "Повторное слово в одной строке."
+
+msgid "No axis words in the command."
+msgstr "В команде нет слов осей."
+
+msgid "Hard limit triggered. Machine position is likely lost."
+msgstr "Сработал аппаратный концевик. Позиция станка, скорее всего, потеряна."
+
+msgid "G-code motion target exceeds machine travel (soft limit)."
+msgstr "Цель перемещения выходит за пределы станка (программный концевик)."
+
+msgid "Reset while in motion. Machine position is likely lost."
+msgstr "Сброс во время движения. Позиция станка, скорее всего, потеряна."
+
+msgid "Probe fail: the probe is not in the expected initial state."
+msgstr "Ошибка щупа: щуп не в ожидаемом исходном состоянии."
+
+msgid "Probe fail: the probe did not contact the workpiece."
+msgstr "Ошибка щупа: щуп не коснулся заготовки."
+
+msgid "Homing fail: reset during the homing cycle."
+msgstr "Ошибка homing: сброс во время цикла."
+
+msgid "Homing fail: the safety door was opened during the homing cycle."
+msgstr "Ошибка homing: открыта дверца защиты во время цикла."
+
+msgid "Homing fail: a limit switch is still engaged after the homing cycle."
+msgstr "Ошибка homing: концевик всё ещё нажат после цикла."
+
+msgid "Homing fail: could not find the limit switch within the search distance."
+msgstr "Ошибка homing: концевик не найден на заданной дистанции поиска."
+
+
+msgid "Ready."
+msgstr "Готов."
+
+
+msgid "GRBL Machine"
+msgstr "GRBL станок"
+
+msgid "Connect to a GRBL based machine (laser engraver, CNC router,\nplotter ...), jog it and stream the GCode to it."
+msgstr "Подключение к GRBL станку (лазерный гравер, фрезер,\nплоттер ...), ручные перемещения и отправка GCode."
+
+
+msgid "Connect to machine"
+msgstr "Подключить"
+
+msgid "Disconnect from machine"
+msgstr "Отключить"
+
+msgid "Disconnect from the port."
+msgstr "Отключиться от порта."
+
+
+msgid "Zeroed axes: %s"
+msgstr "Обнулены оси: %s"
+
+msgid "Could not zero the axes. See the controller answer in the Shell."
+msgstr "Не удалось обнулить оси. Ответ контроллера — в Shell."
+
+msgid "Parameter $%s was not found in the controller answer."
+msgstr "Параметр $%s не найден в ответе контроллера."
+
+
+msgid "Move to Zero"
+msgstr "Перейти в ноль"
+

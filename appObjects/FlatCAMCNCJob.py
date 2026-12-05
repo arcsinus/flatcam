@@ -37,6 +37,8 @@ import time
 import serial
 import glob
 import math
+import threading
+from collections import deque
 import numpy as np
 import random
 
@@ -48,6 +50,39 @@ fcTranslate.apply_language('strings')
 if '_' not in builtins.__dict__:
     _ = gettext.gettext
 
+# GRBL v1.1 status (error) codes, the most common subset.
+# The full reference is in the GRBL wiki: https://github.com/gnea/grbl/wiki
+GRBL_ERRORS = {
+    1: _("Expected command letter."),
+    2: _("Bad number format."),
+    3: _("Invalid statement."),
+    4: _("Invalid value."),
+    5: _("Homing cycle failure."),
+    6: _("No feedrate specified (missing F word)."),
+    7: _("Invalid arc radius."),
+    8: _("No axis words found."),
+    9: _("Maximum step rate exceeded."),
+    11: _("Line length exceeded (GRBL accepts max 80 characters per line)."),
+    20: _("Unsupported command."),
+    21: _("Modal group violation (more than one command from the same modal group)."),
+    24: _("Axis command conflict."),
+    25: _("Word repeated in the same line."),
+    26: _("No axis words in the command."),
+}
+
+# GRBL v1.1 alarm codes
+GRBL_ALARMS = {
+    1: _("Hard limit triggered. Machine position is likely lost."),
+    2: _("G-code motion target exceeds machine travel (soft limit)."),
+    3: _("Reset while in motion. Machine position is likely lost."),
+    4: _("Probe fail: the probe is not in the expected initial state."),
+    5: _("Probe fail: the probe did not contact the workpiece."),
+    6: _("Homing fail: reset during the homing cycle."),
+    7: _("Homing fail: the safety door was opened during the homing cycle."),
+    8: _("Homing fail: a limit switch is still engaged after the homing cycle."),
+    9: _("Homing fail: could not find the limit switch within the search distance."),
+}
+
 
 class CNCJobObject(FlatCAMObj, CNCjob):
     """
@@ -55,6 +90,10 @@ class CNCJobObject(FlatCAMObj, CNCjob):
     """
     optionChanged = QtCore.pyqtSignal(str)
     build_al_table_sig = QtCore.pyqtSignal()
+    # emitted from the GCode streaming worker thread, received in the GUI thread
+    grbl_stream_progress = QtCore.pyqtSignal(int)
+    grbl_stream_status = QtCore.pyqtSignal(str)
+    grbl_stream_finished = QtCore.pyqtSignal(str)
 
     ui_type = CNCObjectUI
 
@@ -216,6 +255,18 @@ class CNCJobObject(FlatCAMObj, CNCjob):
 
         self.solid_geo = None
         self.grbl_ser_port = None
+
+        # GRBL GCode streaming state
+        self.grbl_port_lock = threading.Lock()
+        self.grbl_streaming = False
+        self.grbl_stream_paused = False
+        self.grbl_abort_stream = False
+        # GRBL serial RX buffer size in characters. 127 is safe for every GRBL
+        # flavour (Arduino GRBL 0.9/1.1, grblHAL, GRBL-ESP32 ...) therefore the
+        # streaming works with any GRBL based machine.
+        self.grbl_rx_buffer_size = 127
+        # GRBL rejects GCode lines longer than 80 characters (error 11)
+        self.grbl_max_line_length = 80
 
         self.pressed_button = None
 
@@ -595,6 +646,7 @@ class CNCJobObject(FlatCAMObj, CNCjob):
 
         # autolevelling signals
         self.ui.sal_btn.toggled.connect(self.on_toggle_autolevelling)
+        self.ui.grbl_btn.toggled.connect(self.on_toggle_grbl_frame)
         self.ui.al_mode_radio.activated_custom.connect(self.on_mode_radio)
         self.ui.al_method_radio.activated_custom.connect(self.on_method_radio)
         self.ui.al_controller_combo.currentIndexChanged.connect(self.on_controller_change)
@@ -607,6 +659,14 @@ class CNCJobObject(FlatCAMObj, CNCjob):
         self.ui.com_connect_button.clicked.connect(self.on_grbl_connect)
         self.ui.grbl_send_button.clicked.connect(self.on_grbl_send_command)
         self.ui.grbl_command_entry.returnPressed.connect(self.on_grbl_send_command)
+
+        # GCode streaming (Sender tab)
+        self.ui.grbl_send_gcode_button.clicked.connect(self.on_grbl_send_gcode)
+        self.ui.grbl_pause_job_button.clicked.connect(self.on_grbl_pause_resume)
+        self.ui.grbl_stop_job_button.clicked.connect(self.on_grbl_stop_stream)
+        self.grbl_stream_progress.connect(self.ui.grbl_progress_bar.setValue)
+        self.grbl_stream_status.connect(self.ui.grbl_job_status_label.setText)
+        self.grbl_stream_finished.connect(self.on_grbl_stream_finished_ui)
 
         # Jog
         self.ui.jog_wdg.jog_up_button.clicked.connect(lambda: self.on_grbl_jog(direction='yplus'))
@@ -1200,20 +1260,23 @@ class CNCJobObject(FlatCAMObj, CNCjob):
             self.ui.al_columns_entry.setMinimum(1)
             self.ui.al_rows_entry.setMinimum(1)
 
+    def on_toggle_grbl_frame(self, state):
+        self.ui.grbl_frame.show() if state else self.ui.grbl_frame.hide()
+        if state:
+            # populate the COM list when the section is opened
+            self.on_grbl_search_ports(muted=True)
+
     def on_controller_change(self):
         if self.ui.al_controller_combo.get_value() == 'GRBL':
             self.ui.h_gcode_button.hide()
             self.ui.view_h_gcode_button.hide()
 
             self.ui.import_heights_button.hide()
-            self.ui.grbl_frame.show()
-            self.on_grbl_search_ports(muted=True)
         else:
             self.ui.h_gcode_button.show()
             self.ui.view_h_gcode_button.show()
 
             self.ui.import_heights_button.show()
-            self.ui.grbl_frame.hide()
 
         # if the is empty then there is a chance that we've added probe points but the GRBL controller was selected
         # therefore no Probing GCode was genrated (it is different for GRBL on how it gets it's Probing GCode
@@ -1267,6 +1330,10 @@ class CNCJobObject(FlatCAMObj, CNCjob):
             self.app.inform.emit('[WARNING_NOTCL] %s' % _("COM list updated ..."))
 
     def on_grbl_connect(self):
+        if self._grbl_stream_busy():
+            # (re)connecting toggles DTR which reboots the controller
+            return
+
         port_name = self.ui.com_list_combo.currentText()
         if " (" in port_name:
             port_name = port_name.rpartition(" (")[0]
@@ -1296,33 +1363,45 @@ class CNCJobObject(FlatCAMObj, CNCjob):
                 pass
 
             answer = self.on_grbl_wake()
-            answer = ['ok']   # FIXME: hack for development without a GRBL controller connected
-            for line in answer:
-                if 'ok' in line.lower():
-                    self.ui.com_connect_button.setStyleSheet("QPushButton {background-color: seagreen;}")
-                    self.ui.com_connect_button.setText(_("Connected"))
-                    self.ui.controller_reset_button.setDisabled(False)
+            identified = self._grbl_identify(answer)
+            if identified is False:
+                # some boards do not reset on connect therefore no boot banner was
+                # received; ask for a real-time status report which any GRBL answers
+                self.grbl_ser_port.write(b'?')
+                time.sleep(0.5)
+                identified = self._grbl_identify(self.grbl_ser_port.readlines())
 
-                    for idx in range(self.ui.al_toolbar.count()):
-                        if self.ui.al_toolbar.tabText(idx) == _("Connect"):
-                            self.ui.al_toolbar.tabBar.setTabTextColor(idx, QtGui.QColor('seagreen'))
-                        if self.ui.al_toolbar.tabText(idx) == _("Control"):
-                            self.ui.al_toolbar.tabBar.setTabEnabled(idx, True)
-                        if self.ui.al_toolbar.tabText(idx) == _("Sender"):
-                            self.ui.al_toolbar.tabBar.setTabEnabled(idx, True)
+            if identified is True:
+                self.ui.com_connect_button.setStyleSheet("QPushButton {background-color: seagreen;}")
+                self.ui.com_connect_button.setText(_("Disconnect from machine"))
+                self.ui.com_connect_button.setToolTip(_("Disconnect from the port."))
+                self.ui.controller_reset_button.setDisabled(False)
 
-                    self.app.inform.emit("%s: %s" % (_("Port connected"), port_name))
-                    return
+                for idx in range(self.ui.al_toolbar.count()):
+                    if self.ui.al_toolbar.tabText(idx) == _("Connect"):
+                        self.ui.al_toolbar.tabBar.setTabTextColor(idx, QtGui.QColor('seagreen'))
+                    if self.ui.al_toolbar.tabText(idx) == _("Control"):
+                        self.ui.al_toolbar.tabBar.setTabEnabled(idx, True)
+                    if self.ui.al_toolbar.tabText(idx) == _("Sender"):
+                        self.ui.al_toolbar.tabBar.setTabEnabled(idx, True)
+
+                self.app.inform.emit("%s: %s" % (_("Port connected"), port_name))
+                return
 
             self.grbl_ser_port.close()
             self.app.inform.emit("[ERROR_NOTCL] %s: %s" % (_("Could not connect to GRBL on port"), port_name))
 
         except serial.SerialException:
+            # if a GCode stream is running, stop it before closing the port
+            self.grbl_abort_stream = True
             self.grbl_ser_port = serial.Serial()
             self.grbl_ser_port.port = port_name
             self.grbl_ser_port.close()
             self.ui.com_connect_button.setStyleSheet("QPushButton {background-color: red;}")
-            self.ui.com_connect_button.setText(_("Disconnected"))
+            self.ui.com_connect_button.setText(_("Connect to machine"))
+            self.ui.com_connect_button.setToolTip(
+                _("Connect to the selected port with the selected baud rate.")
+            )
             self.ui.controller_reset_button.setDisabled(True)
 
             for idx in range(self.ui.al_toolbar.count()):
@@ -1357,7 +1436,53 @@ class CNCJobObject(FlatCAMObj, CNCjob):
 
         return grbl_out
 
+    def _grbl_identify(self, answer_lines):
+        """
+        Check if the received answer lines look like they come from a GRBL
+        controller. The boot banner ('Grbl 1.1h ...'), a real-time status
+        report ('<Idle|...>') or a simple 'ok' are accepted.
+
+        :param answer_lines:    list of bytes lines received from the serial port
+        :type answer_lines:     list
+        :return:                True if the controller identified itself as GRBL compatible
+        :rtype:                 bool
+        """
+        identified = False
+        for line in answer_lines:
+            try:
+                decoded = line.decode('utf-8', errors='ignore').strip()
+            except Exception:
+                continue
+            if decoded == '':
+                continue
+
+            # show the controller answer (boot banner etc) in the shell
+            self.app.inform_shell[str, bool].emit(decoded, False)
+
+            low = decoded.lower()
+            if 'grbl' in low or low.startswith('<') or 'ok' in low:
+                identified = True
+
+        return identified
+
+    def _grbl_stream_busy(self):
+        """
+        :return:    True (and informs the user) if a GCode stream is in progress;
+                    commands that would desynchronize the streaming protocol
+                    should not be sent while streaming.
+        :rtype:     bool
+        """
+        if self.grbl_streaming is True:
+            self.app.inform.emit('[WARNING_NOTCL] %s' %
+                                 _("Busy streaming GCode to the controller.\n"
+                                   "Use Pause or Stop in the Sender tab first."))
+            return True
+        return False
+
     def on_grbl_send_command(self):
+        if self._grbl_stream_busy():
+            return
+
         cmd = self.ui.grbl_command_entry.get_value()
 
         # show the Shell Dock
@@ -1374,31 +1499,46 @@ class CNCJobObject(FlatCAMObj, CNCjob):
 
         :param command: GCode command
         :type command:  str
-        :param echo:    if to send a '\n' char after
+        :param echo:    if to echo the command and the controller answer in the shell.
+                        Errors and alarms are shown even when echo is False.
         :type echo:     bool
-        :return:        the text returned by the GRBL controller after each command
+        :return:        the decoded 'ok' answer of the GRBL controller or an
+                        empty string if the command was not acknowledged
         :rtype:         str
         """
+        if self.grbl_streaming is True:
+            # any extra command answered with 'ok' would desynchronize the
+            # character-counting streaming protocol
+            return ''
+
         cmd = command.strip()
         if echo:
             self.app.inform_shell[str, bool].emit(cmd, False)
 
         # Send Gcode command to GRBL
         snd = cmd + '\n'
-        self.grbl_ser_port.write(snd.encode('utf-8'))
-        grbl_out = self.grbl_ser_port.readlines()
+        with self.grbl_port_lock:
+            self.grbl_ser_port.write(snd.encode('utf-8'))
+            grbl_out = self.grbl_ser_port.readlines()
         if not grbl_out:
             self.app.inform_shell[str, bool].emit('\t\t\t: No answer\n', False)
 
         result = ''
         for line in grbl_out:
-            if echo:
-                try:
-                    self.app.inform_shell.emit('\t\t\t: ' + line.decode('utf-8').strip().upper())
-                except Exception as e:
-                    log.debug("CNCJobObject.send_grbl_command() --> %s" % str(e))
-            if 'ok' in line:
-                result = grbl_out
+            try:
+                decoded = line.decode('utf-8', errors='replace').strip()
+            except Exception as e:
+                log.debug("CNCJobObject.send_grbl_command() --> %s" % str(e))
+                continue
+            if decoded == '':
+                continue
+
+            low = decoded.lower()
+            if echo or 'error' in low or 'alarm' in low:
+                # errors/alarms are shown even when the echo is muted
+                self.app.inform_shell[str, bool].emit('\t\t\t: ' + decoded.upper(), False)
+            if 'ok' in low:
+                result = decoded
 
         return result
 
@@ -1421,97 +1561,487 @@ class CNCJobObject(FlatCAMObj, CNCjob):
                     except Exception as e:
                         log.debug("CNCJobObject.send_grbl_block() --> %s" % str(e))
 
-    def on_grbl_get_parameter(self, param):
+    def query_grbl(self, command):
+        """
+        Send a command to the controller and return the whole decoded answer.
+
+        :param command: GCode command, like '$G' or '$$'
+        :type command:  str
+        :return:        list of decoded answer lines (without empty ones)
+        :rtype:         list
+        """
+        if self.grbl_streaming is True:
+            return []
+
+        with self.grbl_port_lock:
+            self.grbl_ser_port.write((command.strip() + '\n').encode('utf-8'))
+            grbl_out = self.grbl_ser_port.readlines()
+
+        lines = []
+        for line in grbl_out:
+            try:
+                decoded = line.decode('utf-8', errors='replace').strip()
+            except Exception:
+                continue
+            if decoded:
+                lines.append(decoded)
+        return lines
+
+    def on_grbl_get_active_wcs(self):
+        """
+        Ask the controller ($G) which work coordinate system is active.
+
+        :return:    GRBL P-number of the active system: 1..6 for G54..G59,
+                    7..9 for G59.1..G59.3; 1 (G54) when unknown
+        :rtype:     int
+        """
+        wcs_map = {
+            'G54': 1, 'G55': 2, 'G56': 3, 'G57': 4, 'G58': 5, 'G59': 6,
+            'G59.1': 7, 'G59.2': 8, 'G59.3': 9
+        }
+        for line in self.query_grbl('$G'):
+            # modal state report, like: [GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]
+            if line.startswith('[GC:'):
+                for word in line[4:].rstrip(']').split():
+                    if word in wcs_map:
+                        return wcs_map[word]
+
+        return 1  # default: G54
+
+    def on_grbl_get_parameter(self, param, quiet=False):
+        """
+
+        :param param:   the GRBL configuration parameter number, like '10' or '$10'
+        :param quiet:   if True, do not open the shell to show the value
+        :return:        the parameter value as float or None if not found
+        :rtype:         float or None
+        """
+        if self.grbl_streaming is True:
+            return None
+
         if '$' in param:
             param = param.replace('$', '')
 
-        snd = '$$\n'
-        self.grbl_ser_port.write(snd.encode('utf-8'))
-        grbl_out = self.grbl_ser_port.readlines()
-        for line in grbl_out:
-            decoded_line = line.decode('utf-8')
-            par = '$%s' % str(param)
-            if par in decoded_line:
-                result = float(decoded_line.rpartition('=')[2])
-                self.app.shell_message("GRBL Parameter: %s = %s" % (str(param), str(result)), show=True)
+        # match the exact parameter: '$10=' must not match '$100='
+        par = '$%s=' % str(param)
+        for decoded_line in self.query_grbl('$$'):
+            if decoded_line.startswith(par):
+                try:
+                    result = float(decoded_line.rpartition('=')[2])
+                except ValueError:
+                    continue
+                if quiet is False:
+                    self.app.shell_message("GRBL Parameter: %s = %s" % (str(param), str(result)), show=True)
                 return result
+
+        self.app.inform_shell[str, bool].emit(
+            '\t\t\t: %s' % (_("Parameter $%s was not found in the controller answer.") % str(param)), False)
+        return None
 
     def on_grbl_jog(self, direction=None):
         if direction is None:
             return
-        cmd = ''
+        if self._grbl_stream_busy():
+            return
 
-        step = self.ui.jog_step_entry.get_value(),
+        step = self.ui.jog_step_entry.get_value()
         feedrate = self.ui.jog_fr_entry.get_value()
         travelz = float(self.app.defaults["cncjob_al_grbl_travelz"])
-
-        if direction == 'xplus':
-            cmd = "$J=G91 %s X%s F%s" % ({'IN': 'G20', 'MM': 'G21'}[self.units], str(step), str(feedrate))
-        if direction == 'xminus':
-            cmd = "$J=G91 %s X-%s F%s" % ({'IN': 'G20', 'MM': 'G21'}[self.units], str(step), str(feedrate))
-        if direction == 'yplus':
-            cmd = "$J=G91 %s Y%s F%s" % ({'IN': 'G20', 'MM': 'G21'}[self.units], str(step), str(feedrate))
-        if direction == 'yminus':
-            cmd = "$J=G91 %s Y-%s F%s" % ({'IN': 'G20', 'MM': 'G21'}[self.units], str(step), str(feedrate))
-
-        if direction == 'zplus':
-            cmd = "$J=G91 %s Z%s F%s" % ({'IN': 'G20', 'MM': 'G21'}[self.units], str(step), str(feedrate))
-        if direction == 'zminus':
-            cmd = "$J=G91 %s Z-%s F%s" % ({'IN': 'G20', 'MM': 'G21'}[self.units], str(step), str(feedrate))
+        units_gcode = {'IN': 'G20', 'MM': 'G21'}[self.units]
 
         if direction == 'origin':
-            cmd = "$J=G90 %s Z%s F%s" % ({'IN': 'G20', 'MM': 'G21'}[self.units], str(travelz), str(feedrate))
-            self.send_grbl_command(command=cmd, echo=False)
-            cmd = "$J=G90 %s X0.0 Y0.0 F%s" % ({'IN': 'G20', 'MM': 'G21'}[self.units], str(feedrate))
-            self.send_grbl_command(command=cmd, echo=False)
-            return
+            # lift Z to the travel height, then move over the X0 Y0 point
+            moves = [
+                ('G90', 'Z%s' % str(travelz)),
+                ('G90', 'X0.0 Y0.0'),
+            ]
+        else:
+            axis_words = {
+                'xplus':    'X%s' % str(step),
+                'xminus':   'X-%s' % str(step),
+                'yplus':    'Y%s' % str(step),
+                'yminus':   'Y-%s' % str(step),
+                'zplus':    'Z%s' % str(step),
+                'zminus':   'Z-%s' % str(step),
+            }
+            axis_word = axis_words.get(direction)
+            if axis_word is None:
+                return
+            moves = [('G91', axis_word)]
 
-        self.send_grbl_command(command=cmd, echo=False)
+        for mode, word in moves:
+            result = self.send_grbl_command(
+                command="$J=%s %s %s F%s" % (mode, units_gcode, word, str(feedrate)),
+                echo=False)
+            if result == '':
+                # no 'ok' answer: an old GRBL (pre 1.1) has no $J jogging
+                # support, fall back to a plain G0 move
+                self.send_grbl_command(command=mode, echo=False)
+                self.send_grbl_command(
+                    command="%s %s F%s" % (units_gcode, word, str(feedrate)),
+                    echo=False)
 
     def on_grbl_zero(self, axis):
-        current_mode = self.on_grbl_get_parameter('10')
-        if current_mode is None:
+        if self._grbl_stream_busy():
             return
 
-        cmd = '$10=0'
-        self.send_grbl_command(command=cmd, echo=False)
+        # zero the ACTIVE work coordinate system (G54..G59.3)
+        p_num = self.on_grbl_get_active_wcs()
+
+        # save the status report mask ($10) to restore it afterwards;
+        # this is not essential, so a failure to read it does not stop the zeroing
+        current_mode = self.on_grbl_get_parameter('10', quiet=True)
+        if current_mode is not None:
+            self.send_grbl_command(command='$10=0', echo=False)
 
         if axis == 'x':
-            cmd = 'G10 L2 P1 X0'
+            axes_word = 'X0'
         elif axis == 'y':
-            cmd = 'G10 L2 P1 Y0'
+            axes_word = 'Y0'
         elif axis == 'z':
-            cmd = 'G10 L2 P1 Z0'
+            axes_word = 'Z0'
         else:
             # all
-            cmd = 'G10 L2 P1 X0 Y0 Z0'
-        self.send_grbl_command(command=cmd, echo=False)
+            axes_word = 'X0 Y0 Z0'
 
-        # restore previous mode
-        cmd = '$10=%d' % int(current_mode)
-        self.send_grbl_command(command=cmd, echo=False)
+        # G10 L20: the current position becomes the given value (0) in the
+        # coordinate system Pn. NOTE: G10 L2 would instead move the origin
+        # of the system to the machine coordinates - not what is wanted here.
+        result = self.send_grbl_command(command='G10 L20 P%d %s' % (p_num, axes_word), echo=False)
+        if result == '':
+            # some GRBL derivatives do not support G10 L20;
+            # G92 (temporary position offset) works everywhere
+            result = self.send_grbl_command(command='G92 %s' % axes_word, echo=False)
+
+        # restore the previous status report mask
+        if current_mode is not None:
+            self.send_grbl_command(command='$10=%d' % int(current_mode), echo=False)
+
+        if result != '':
+            self.app.inform.emit("%s" % (_("Zeroed axes: %s") % str(axis).upper()))
+        else:
+            self.app.inform.emit(
+                "[ERROR_NOTCL] %s" %
+                _("Could not zero the axes. See the controller answer in the Shell."))
 
     def on_grbl_homing(self):
+        if self._grbl_stream_busy():
+            return
+
         cmd = '$H'
         self.app.inform.emit("%s" % _("GRBL is doing a home cycle."))
         self.on_grbl_wake()
         self.send_grbl_command(command=cmd)
 
     def on_grbl_reset(self):
+        if self._grbl_stream_busy():
+            return
+
         cmd = '\x18'
         self.app.inform.emit("%s" % _("GRBL software reset was sent."))
         self.on_grbl_wake()
         self.send_grbl_command(command=cmd)
 
     def on_grbl_pause_resume(self, checked):
+        if self.grbl_ser_port is None or self.grbl_ser_port.is_open is False:
+            return
+
+        # keep the Pause/Resume buttons (Control tab and Sender tab) in sync
+        for btn in (self.ui.pause_resume_button, self.ui.grbl_pause_job_button):
+            if btn.isChecked() != checked:
+                btn.setChecked(checked)
+
+        # while streaming, this stops/resumes feeding new lines to the controller
+        self.grbl_stream_paused = checked
+
+        # '!' (feed hold) and '~' (resume) are GRBL real-time commands:
+        # they are sent without newline and the controller does not answer them
+        with self.grbl_port_lock:
+            self.grbl_ser_port.write(b'!' if checked else b'~')
+
         if checked is False:
-            cmd = '~'
-            self.send_grbl_command(command=cmd)
             self.app.inform.emit("%s" % _("GRBL resumed."))
         else:
-            cmd = '!'
-            self.send_grbl_command(command=cmd)
             self.app.inform.emit("%s" % _("GRBL paused."))
+
+    def on_grbl_send_gcode(self):
+        """
+        Handler for the 'Send GCode' button. Starts streaming the GCode of this
+        CNCJob object to the connected GRBL controller in a worker thread.
+        """
+        if self.grbl_ser_port is None or self.grbl_ser_port.is_open is False:
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _("Not connected to a GRBL controller."))
+            return
+        if self.grbl_streaming is True:
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _("Already streaming GCode to the controller."))
+            return
+
+        gcode = self.source_file
+        if not gcode:
+            gc = self.export_gcode(preamble=self.prepend_snippet, postamble=self.append_snippet, to_file=True)
+            if gc is None or gc == 'fail':
+                self.app.inform.emit('[ERROR_NOTCL] %s' % _("There is no GCode to send."))
+                return
+            gcode = gc.getvalue()
+            self.source_file = gcode
+
+        if gcode.strip() == '':
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _("There is no GCode to send."))
+            return
+
+        # ask for confirmation, the machine will start working
+        msgbox = QtWidgets.QMessageBox()
+        msgbox.setWindowTitle(_("Send GCode"))
+        msgbox.setText(_("Send the GCode to the GRBL controller?\n"
+                         "The machine will start working."))
+        msgbox.setIcon(QtWidgets.QMessageBox.Question)
+        bt_yes = msgbox.addButton(_('Yes'), QtWidgets.QMessageBox.YesRole)
+        bt_no = msgbox.addButton(_('No'), QtWidgets.QMessageBox.NoRole)
+        msgbox.setDefaultButton(bt_no)
+        msgbox.exec()
+        if msgbox.clickedButton() is not bt_yes:
+            return
+
+        # show the Shell Dock
+        self.app.ui.shell_dock.show()
+
+        self.ui.grbl_send_gcode_button.setDisabled(True)
+        self.ui.grbl_pause_job_button.setDisabled(False)
+        self.ui.grbl_stop_job_button.setDisabled(False)
+        self.ui.grbl_progress_bar.setValue(0)
+        self.ui.grbl_job_status_label.setText(_("Starting ..."))
+
+        def worker_task():
+            with self.app.proc_container.new(_("Streaming GCode...")):
+                self.stream_gcode_to_grbl(gcode)
+
+        self.app.worker_task.emit({'fcn': worker_task, 'params': []})
+
+    def stream_gcode_to_grbl(self, gcode_text):
+        """
+        Stream GCode to a GRBL controller using the character-counting protocol:
+        new lines are fed to the controller only while they fit into its serial
+        RX buffer and each line is acknowledged with 'ok' or 'error' by GRBL.
+        It works with any GRBL flavour (Arduino GRBL 0.9/1.1, grblHAL,
+        GRBL-ESP32 ...) therefore with any GRBL based machine: laser engraver,
+        CNC router, plotter ...
+
+        Runs in a worker thread; the GUI is updated through Qt signals.
+
+        :param gcode_text:  the whole GCode program as a string
+        :type gcode_text:   str
+        """
+        lines = []
+        too_long = []
+        for raw_line in gcode_text.splitlines():
+            # GRBL has no use for comments and they only eat from its RX buffer;
+            # dropping them also keeps the lines under the 80 chars GRBL limit
+            line = re.sub(r'\([^)]*\)', '', raw_line)
+            line = line.split(';', 1)[0].strip()
+            if line == '':
+                continue
+            if len(line) > self.grbl_max_line_length - 1:
+                too_long.append(line)
+                continue
+            lines.append(line)
+
+        if too_long:
+            self.app.inform.emit(
+                '[ERROR_NOTCL] %s\n%s' %
+                (_("GCode streaming failed. GRBL rejects lines longer than 80 characters.\n"
+                   "The following lines are too long:"),
+                 '\n'.join(too_long[:5]))
+            )
+            self.grbl_stream_finished.emit('error')
+            return
+
+        total_lines = len(lines)
+        if total_lines == 0:
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _("There is no GCode to send."))
+            self.grbl_stream_finished.emit('error')
+            return
+
+        self.grbl_streaming = True
+        self.grbl_stream_paused = False
+        self.grbl_abort_stream = False
+
+        self.grbl_stream_progress.emit(0)
+        self.grbl_stream_status.emit(_("Streaming ..."))
+        self.app.inform_shell[str, bool].emit(
+            "GRBL stream: %d %s" % (total_lines, _("GCode lines to send.")), True)
+
+        # make sure there are no stale characters (like old 'ok's) in the input buffer
+        with self.grbl_port_lock:
+            self.grbl_ser_port.reset_input_buffer()
+
+        sent_lengths = deque()  # length of each sent but not yet acknowledged line
+        sent_chars = 0          # characters currently sitting in the GRBL RX buffer
+        next_idx = 0            # index of the next line to send
+        acked = 0               # acknowledged lines
+        rx_data = b''
+        end_reason = None
+        error_text = ''
+
+        try:
+            while True:
+                if self.grbl_abort_stream is True:
+                    self._grbl_stop_motion()
+                    end_reason = 'aborted'
+                    break
+
+                # feed the controller while there is free space in its RX buffer
+                while (self.grbl_stream_paused is False and next_idx < total_lines and
+                       sent_chars + len(lines[next_idx]) + 1 <= self.grbl_rx_buffer_size):
+                    out_line = lines[next_idx] + '\n'
+                    with self.grbl_port_lock:
+                        self.grbl_ser_port.write(out_line.encode('utf-8'))
+                    sent_lengths.append(len(out_line))
+                    sent_chars += len(out_line)
+                    next_idx += 1
+
+                # read and process the controller answers
+                with self.grbl_port_lock:
+                    chunk = self.grbl_ser_port.read(self.grbl_ser_port.in_waiting or 1)
+                if chunk:
+                    rx_data += chunk
+                    while b'\n' in rx_data:
+                        raw_resp, rx_data = rx_data.split(b'\n', 1)
+                        response = raw_resp.decode('utf-8', errors='replace').strip()
+                        if response == '':
+                            continue
+
+                        if response.lower().startswith('ok'):
+                            if sent_lengths:
+                                sent_chars -= sent_lengths.popleft()
+                            acked += 1
+                            percent = int(acked * 100 / total_lines)
+                            self.grbl_stream_progress.emit(percent)
+                            if acked % 10 == 0 or acked == total_lines:
+                                self.grbl_stream_status.emit(
+                                    "%s %d/%d" % (_("Sent line"), acked, total_lines))
+                        elif response.lower().startswith('error') or \
+                                response.lower().startswith('alarm'):
+                            # the line that was rejected is the oldest unacknowledged one
+                            failed_line = lines[acked] if acked < total_lines else ''
+                            self._grbl_stop_motion()
+                            end_reason = 'error'
+                            error_text = self._grbl_explain_response(response, failed_line)
+                            break
+                        else:
+                            # status reports '<...>', feedback messages '[...]', banners
+                            if response.startswith('['):
+                                self.app.inform_shell[str, bool].emit(response, False)
+
+                if end_reason is not None:
+                    break
+
+                # all the lines were sent and acknowledged
+                if acked >= total_lines and len(sent_lengths) == 0:
+                    end_reason = 'done'
+                    break
+
+        except (serial.SerialException, OSError) as e:
+            end_reason = 'error'
+            error_text = '%s: %s' % (_("Serial port error"), str(e))
+        finally:
+            self.grbl_streaming = False
+            self.grbl_stream_paused = False
+            self.grbl_abort_stream = False
+
+        if end_reason == 'done':
+            self.grbl_stream_progress.emit(100)
+            self.grbl_stream_status.emit(_("Finished."))
+            self.app.inform.emit('[success] %s' % _("GCode streaming finished."))
+        elif end_reason == 'aborted':
+            self.grbl_stream_status.emit(_("Aborted."))
+            self.app.inform.emit('[WARNING_NOTCL] %s' % _("GCode streaming aborted by user."))
+        else:
+            self.grbl_stream_status.emit(_("Error."))
+            self.app.inform.emit('[ERROR_NOTCL] %s\n%s' %
+                                 (_("GCode streaming failed."), error_text))
+
+        self.grbl_stream_finished.emit(end_reason)
+
+    def on_grbl_stop_stream(self):
+        """
+        Handler for the 'Stop' button. Asks the streaming worker to abort;
+        the worker does the actual machine stop (feed hold + soft reset).
+        """
+        if self.grbl_streaming is False:
+            return
+
+        self.app.inform.emit("%s" % _("Aborting the GCode stream ..."))
+        self.grbl_abort_stream = True
+
+    def on_grbl_stream_finished_ui(self, reason):
+        """
+        Restore the Sender tab widgets state after the streaming ended.
+        Runs in the GUI thread (connected to the grbl_stream_finished signal).
+
+        :param reason:  'done', 'aborted' or 'error'
+        :type reason:   str
+        """
+        self.ui.grbl_send_gcode_button.setDisabled(False)
+        self.ui.grbl_pause_job_button.setDisabled(True)
+        self.ui.grbl_pause_job_button.setChecked(False)
+        self.ui.grbl_stop_job_button.setDisabled(True)
+        self.ui.pause_resume_button.setChecked(False)
+
+    def _grbl_stop_motion(self):
+        """
+        Immediately stop the machine: real-time feed hold, then a soft reset
+        which clears the GRBL RX/planner buffers, then make sure the
+        spindle/laser is turned off.
+        """
+        try:
+            with self.grbl_port_lock:
+                # real-time feed hold: stops the motion ASAP
+                self.grbl_ser_port.write(b'!')
+            time.sleep(0.05)
+            with self.grbl_port_lock:
+                # soft-reset (Ctrl-X): clears the GRBL buffers and stops everything
+                self.grbl_ser_port.write(b'\x18')
+            # wait for the controller to reboot
+            time.sleep(1)
+            with self.grbl_port_lock:
+                self.grbl_ser_port.reset_input_buffer()
+                # make sure the spindle/laser is off
+                self.grbl_ser_port.write(b'M5\n')
+            time.sleep(0.2)
+            with self.grbl_port_lock:
+                self.grbl_ser_port.reset_input_buffer()
+        except (serial.SerialException, OSError):
+            pass
+
+    def _grbl_explain_response(self, response, failed_line=''):
+        """
+        Build a human readable message for a GRBL 'error:N' or 'ALARM:N' answer.
+
+        :param response:        raw response line from the controller,
+                                like 'error:20' or 'ALARM:1'
+        :type response:         str
+        :param failed_line:     the GCode line rejected by the controller
+        :type failed_line:      str
+        :return:                human readable message
+        :rtype:                 str
+        """
+        try:
+            code = int(response.rpartition(':')[2])
+        except ValueError:
+            code = -1
+
+        if response.lower().startswith('alarm'):
+            explanation = GRBL_ALARMS.get(code, _("Unknown alarm."))
+            msg = "GRBL %s\n%s: %s" % (response, _("The machine was stopped"), explanation)
+        else:
+            explanation = GRBL_ERRORS.get(code, _("Unknown error."))
+            msg = "GRBL %s\n%s: %s" % (response, _("The controller rejected the line"), explanation)
+
+        if failed_line:
+            msg += "\n%s: %s" % (_("Line"), failed_line)
+
+        self.app.inform_shell[str, bool].emit(msg, True)
+        return msg
 
     def probing_gcode(self, storage):
         """
@@ -1792,6 +2322,9 @@ class CNCJobObject(FlatCAMObj, CNCjob):
             self.build_al_table_sig.emit()
 
     def on_grbl_autolevel(self):
+        if self._grbl_stream_busy():
+            return
+
         # show the Shell Dock
         self.app.ui.shell_dock.show()
 

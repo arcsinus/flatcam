@@ -11,6 +11,60 @@ CAD program, and create G-Code for Isolation routing.
 
 -------------------------- Fork changelog (arcsinus/flatcam) ----------------
 
+5-6.12.2026
+
+- the GRBL panel (Connect / Control / Sender tabs) is now its own top-level
+  "GRBL Machine" section of the CNCJob properties panel. Upstream had it
+  buried inside the Autolevelling section, which is hidden in Basic app level
+  and force-disabled in Advanced ("work in progress"), so the GRBL controls
+  were unreachable
+- GRBL GCode sender: the Sender tab of a CNCJob object can now stream the
+  object's GCode to the machine (Send GCode / Pause / Stop buttons, progress
+  bar and status line). Streaming uses the character-counting protocol with
+  GRBL's 127-char RX buffer and real-time commands (!, ~, Ctrl-X), so it works
+  with any GRBL flavour (Arduino GRBL 0.9/1.1, grblHAL, GRBL-ESP32) and any
+  GRBL based machine: laser engraver, router, plotter. Comments are stripped
+  before sending, lines over the 80-char GRBL limit are refused up front,
+  'error'/'ALARM' answers abort the job with a human-readable explanation,
+  Stop does feed-hold + soft-reset + M5 (spindle/laser off). While streaming,
+  jog/zero/homing/custom commands are locked out so the ack counting cannot
+  desynchronize
+- fixed the GRBL connect handshake: the fake 'ok' development hack is gone,
+  the controller is now really identified by its boot banner or by a
+  real-time '?' status report (covers boards that do not reset on connect)
+- fixed jogging (upstream bugs): a stray trailing comma made 'step' a tuple
+  so every jog sent "$J=G91 G21 X(5.0,) F1500.0" which GRBL rejects
+  (error:2), and send_grbl_command() crashed with TypeError on every answer
+  ('ok' in <bytes>). send_grbl_command() now decodes answers, returns the
+  'ok' string and always surfaces error/alarm answers in the shell even when
+  echo is muted; on GRBL older than 1.1 (no $J support) jogging falls back
+  to plain G0 moves
+- fixed Zero Axes (upstream bugs): it sent "G10 L2 P1 ..." which moves the
+  origin of G54 to the MACHINE zero (home) instead of making the current
+  position zero - so after "zeroing", Move To Origin drove to home. Now it
+  sends "G10 L20 Pn ..." (current position becomes 0) into the ACTIVE work
+  coordinate system (queried with $G, G54..G59.3). Also: a failure to read
+  $10 (status report mask) silently aborted the whole zeroing; the parameter
+  lookup matched by substring ('$10' also matched grblHAL's '$100=');
+  nothing was echoed anywhere so the button looked dead. Zeroing now proceeds
+  even without $10, falls back to G92 when G10 L20 is unsupported, reports
+  "Zeroed axes: ..." on success and shows the controller answer on failure
+- the Connect/Control/Sender pause buttons stay in sync; Pause during
+  streaming also stops feeding new lines
+- the port button now shows the action ("Connect to machine" /
+  "Disconnect from machine") instead of the state ("Disconnected"/"Connected");
+  the red/green background still shows the state
+- the jog widget's center button is renamed "Move to Origin" -> "Move to Zero":
+  it goes to the zero of the active work coordinate system, not to machine home
+- new tests/grbl_sender_driver.py: boots the app, builds a CNCJob and runs it
+  against a fake GRBL serial device (13 checks): streaming happy path, RX
+  buffer limit, error abort, user abort, pause/resume, controller
+  identification, over-long line refusal, $J jog command format, bytes answer
+  decoding, jog fallback on GRBL<1.1, zero sequence ($G/$$/$10/G10 L20),
+  zero without $10, G92 zero fallback, zeroing the active WCS (G55 -> P2);
+  tests/grbl_ui_shot.py screenshots the GRBL panel
+- Russian translations for the new strings (locale/ru)
+
 3.12.2026 (evening)
 
 - consolidated the repository after the upstream merge: single "Beta" branch,
