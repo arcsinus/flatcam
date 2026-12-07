@@ -6813,17 +6813,30 @@ class CNCjob(Geometry):
                         poly = geo['geom'].buffer(distance=(tooldia / 1.99999999), resolution=self.steps_per_circle)
                         poly = poly.simplify(tool_tolerance)
 
+                    # A cut between two lifts is one LineString, even when the tool
+                    # steps across many offsets. Buffering it draws only the swept
+                    # area, so the passes themselves disappear. Keep the fill and
+                    # draw the original path on top of it.
+                    is_cut = geo['kind'][0] == 'C'
+                    show_cut_path = is_cut and self.origin_kind != 'excellon' and kind in ('all', 'cut')
+                    # Legacy canvas paints a default green edge when color is missing.
+                    hide_fill_edge = show_cut_path and self.app.is_legacy is False
+
                     if kind == 'all':
-                        obj.add_shape(shape=poly, color=color[geo['kind'][0]][1], face_color=color[geo['kind'][0]][0],
-                                      visible=visible, layer=1 if geo['kind'][0] == 'C' else 2)
+                        edge = None if hide_fill_edge else color[geo['kind'][0]][1]
+                        obj.add_shape(shape=poly, color=edge, face_color=color[geo['kind'][0]][0],
+                                      visible=visible, layer=1 if is_cut else 2)
                     elif kind == 'travel':
                         if geo['kind'][0] == 'T':
                             obj.add_shape(shape=poly, color=color['T'][1], face_color=color['T'][0],
                                           visible=visible, layer=2)
                     elif kind == 'cut':
-                        if geo['kind'][0] == 'C':
-                            obj.add_shape(shape=poly, color=color['C'][1], face_color=color['C'][0],
+                        if is_cut:
+                            edge = None if hide_fill_edge else color['C'][1]
+                            obj.add_shape(shape=poly, color=edge, face_color=color['C'][0],
                                           visible=visible, layer=1)
+                    if show_cut_path:
+                        obj.add_shape(shape=geo['geom'], color=color['C'][1], visible=visible, layer=1)
             else:
                 self.app.inform.emit('[ERROR_NOTCL] %s...' % _('G91 coordinates not implemented'))
                 return 'fail'

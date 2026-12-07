@@ -7,6 +7,10 @@ CHANGELOG for FlatCAM beta
 
 =================================================
 
+7.12.2026
+
+- CNC Job plot now draws the actual cut path on top of the tool-width fill, so multi-pass and spiral cuts stay visible instead of collapsing into the outline of the swept area
+
 5.12.2026
 
 - added a visibility (eye) icon at the right edge of the Project Tab tree rows for the plotable objects (Gerber, Excellon, Geometry, CNC Job); clicking the icon toggles the object visibility without changing the current selection
